@@ -139,12 +139,15 @@ wait_for_required_services() {
   fi
   local deadline=$((SECONDS + timeout_seconds))
   local service container health all_ready
-  local services=(mongodb timescaledb pg-proxy traefik backend frontend)
+  local services=(mongodb breaktest-db traefik backend frontend)
+  if bt_timescaledb_enabled; then
+    services+=(timescaledb pg-proxy)
+  fi
   if profile_contains "${COMPOSE_PROFILES:-}" "grafana"; then
     services+=(grafana)
   fi
 
-  echo "Waiting for database, proxy, Traefik, backend, and frontend health checks..."
+  echo "Waiting for ${services[*]} health checks..."
   while [ "$SECONDS" -lt "$deadline" ]; do
     all_ready=true
     for service in "${services[@]}"; do
@@ -234,9 +237,6 @@ ensure_config() {
   if grep -q '^MONGO_INITDB_ROOT_PASSWORD=CHANGE_ME$' config.env; then
     set_env_value MONGO_INITDB_ROOT_PASSWORD "$(random_hex 24)"
   fi
-  if grep -q '^POSTGRES_PASSWORD=CHANGE_ME$' config.env; then
-    set_env_value POSTGRES_PASSWORD "$(random_hex 24)"
-  fi
   if grep -q '^CREDENTIAL_ENCRYPTION_KEY=$' config.env; then
     set_env_value CREDENTIAL_ENCRYPTION_KEY "$(credential_key)"
   fi
@@ -286,6 +286,11 @@ ensure_config() {
     fi
   fi
 
+  # BreakTest DB is always on; TimescaleDB (with pg-proxy and Grafana) only
+  # for installations that already use it. This also generates
+  # POSTGRES_PASSWORD when TimescaleDB is enabled without one.
+  bt_require_breaktest_db config.env
+  bt_configure_timescaledb config.env
   bt_configure_grafana_profile config.env
 
   mkdir -p backups
@@ -315,9 +320,13 @@ prepare_postgres_data_path() {
 }
 
 ensure_config
-bt_validate_postgres_wal_settings
+if bt_timescaledb_enabled; then
+  bt_validate_postgres_wal_settings
+fi
 bt_configure_public_runtime config.env
-prepare_postgres_data_path
+if bt_timescaledb_enabled; then
+  prepare_postgres_data_path
+fi
 check_free_disk_space
 
 PROJECT_NAME="${PROJECT_NAME:-${BREAKTEST_COMPOSE_PROJECT_NAME:-breaktest}}"
@@ -341,7 +350,7 @@ else
 fi
 
 # Select the staged target before pulling; the Compose fallback is for old launchers.
-export MONGODB_VERSION="${MONGODB_VERSION:-9.0.4}"
+export MONGODB_VERSION="${MONGODB_VERSION:-9.0.8}"
 
 bt_prepare_breaktest_db
 
@@ -356,7 +365,7 @@ if profile_contains "${COMPOSE_PROFILES:-}" "loadgenerator" && [ "${LOAD_GENERAT
 fi
 
 if [ -z "$RESTART_SERVICE" ] || [ "$RESTART_SERVICE" = mongodb ]; then
-  export MONGODB_VERSION="${MONGODB_VERSION:-9.0.4}"
+  export MONGODB_VERSION="${MONGODB_VERSION:-9.0.8}"
   bt_prepare_mongodb_upgrade "$PROJECT_NAME" $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}"
   bt_set_env_value config.env MONGODB_VERSION "$MONGODB_VERSION"
 fi
@@ -381,6 +390,63 @@ if [ -z "$RESTART_SERVICE" ] || [ "$RESTART_SERVICE" = mongodb ]; then
   # Verify the requested binaries and save recovery state in the data volume.
   bt_finish_mongodb_upgrade "$PROJECT_NAME" $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}"
 fi
+
+# Once every result is in BreakTest DB, TimescaleDB, pg-proxy, Grafana and the
+# copy service are no longer needed. Asked once, and only in a terminal: the
+# answer is kept in config.env. Nothing is deleted.
+offer_timescaledb_retirement() {
+  bt_timescaledb_enabled || return 0
+  [ -z "$RESTART_SERVICE" ] || return 0
+  if bt_env_truthy TIMESCALEDB_RETIREMENT_DECLINED "${TIMESCALEDB_RETIREMENT_DECLINED:-false}"; then
+    return 0
+  fi
+  local mongodb state answer=""
+  mongodb=$($DOCKER_COMPOSE "${COMPOSE_ARGS[@]}" ps -q mongodb 2>/dev/null) || return 0
+  [ -n "$mongodb" ] || return 0
+  state=$(bt_results_copy_state "$mongodb") || return 0
+  case "$state" in
+    done) ;;
+    none|"") return 0 ;;
+    *)
+      echo "Copy to BreakTest DB: ${state}. TimescaleDB keeps running until every result is copied; see the Customers page."
+      return 0
+      ;;
+  esac
+  if [ ! -t 0 ] || [ ! -t 1 ]; then
+    echo "All results are copied to BreakTest DB. Run ./start.sh in a terminal to stop using TimescaleDB, pg-proxy and Grafana, or set TIMESCALEDB_ENABLED=false in config.env."
+    return 0
+  fi
+  echo
+  echo "All results are copied to BreakTest DB."
+  printf 'Stop running TimescaleDB, pg-proxy and Grafana from now on? Their data stays on disk. [Y/n]: '
+  read -r answer || true
+  case "$(printf '%s' "$answer" | tr '[:upper:]' '[:lower:]')" in
+    ''|y|yes) ;;
+    *)
+      bt_set_env_value config.env TIMESCALEDB_RETIREMENT_DECLINED true
+      echo "TimescaleDB stays on. You will not be asked again; set TIMESCALEDB_ENABLED=false in config.env to stop it later."
+      return 0
+      ;;
+  esac
+  bt_set_env_value config.env TIMESCALEDB_ENABLED false
+  TIMESCALEDB_ENABLED=false
+  export TIMESCALEDB_ENABLED
+  bt_configure_timescaledb config.env
+  bt_configure_grafana_profile config.env
+  $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}" --profile timescaledb --profile grafana rm -s -f \
+    timescaledb pg-proxy results-migration grafana
+  $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}" "${UP_ARGS[@]}"
+  wait_for_required_services
+  echo "BreakTest now runs without TimescaleDB, pg-proxy and Grafana (TIMESCALEDB_ENABLED=false in config.env)."
+  if [ -z "${POSTGRES_DATA_PATH:-}" ]; then
+    echo "The TimescaleDB data is kept in the Docker volume ${PROJECT_NAME}_timescaledb_data."
+    echo "Once you no longer need it, after a backup: docker volume rm ${PROJECT_NAME}_timescaledb_data"
+  else
+    echo "The TimescaleDB data is kept in ${POSTGRES_DATA_PATH}; remove it yourself once you no longer need it."
+  fi
+}
+
+offer_timescaledb_retirement
 
 if [ "$SHOW_LOGS" = true ]; then
   $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}" logs -f

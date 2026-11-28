@@ -1,4 +1,4 @@
-FROM docker:28-cli AS docker
+FROM docker:29-cli AS docker
 FROM python:3.13-slim
 COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
 WORKDIR /tool

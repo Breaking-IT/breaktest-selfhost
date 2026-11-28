@@ -577,11 +577,89 @@ bt_generate_grafana_db_password() {
   }
 }
 
+# TimescaleDB, pg-proxy and the local Grafana are only used by installations
+# that already ran them. New installations write TIMESCALEDB_ENABLED=false; an
+# older config.env without the setting keeps TimescaleDB when it has a
+# PostgreSQL password, and the value is written so it is explicit from now on.
+bt_timescaledb_enabled() {
+  [ "${TIMESCALEDB_ENABLED:-true}" = true ]
+}
+
+# State of the automatic copy to BreakTest DB, as the results-migration service
+# records it: done, attention, waiting, waiting_for_disk, running, retrying, or
+# none before it has run. Argument: the MongoDB container.
+bt_results_copy_state() {
+  docker exec -e BT_DB="${MONGO_DATABASE:-breakingit}" "$1" mongosh --quiet --eval '
+    const a = db.getSiblingDB("admin");
+    if (!a.auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD)) throw new Error("MongoDB authentication failed");
+    const p = db.getSiblingDB(process.env.BT_DB).config.findOne({_id: "results_migration"}, {state: 1});
+    print(p && p.state ? p.state : "none");
+  ' 2>/dev/null
+}
+
+bt_configure_timescaledb() {
+  local config_file="${1:-config.env}"
+  local persist="${2:-true}"
+  local enabled=""
+
+  if [ -n "${TIMESCALEDB_ENABLED:-}" ]; then
+    enabled=$(bt_env_bool TIMESCALEDB_ENABLED "$TIMESCALEDB_ENABLED") || return 1
+  else
+    case "${POSTGRES_PASSWORD:-}" in
+      ''|CHANGE_ME) enabled=false ;;
+      *) enabled=true ;;
+    esac
+  fi
+  if [ "$persist" = true ] && [ -f "$config_file" ] &&
+     ! grep -q "^TIMESCALEDB_ENABLED=${enabled}\$" "$config_file"; then
+    bt_set_env_value "$config_file" TIMESCALEDB_ENABLED "$enabled"
+  fi
+  TIMESCALEDB_ENABLED="$enabled"
+  export TIMESCALEDB_ENABLED
+
+  if [ "$enabled" = true ]; then
+    case "${POSTGRES_PASSWORD:-}" in
+      ''|CHANGE_ME)
+        POSTGRES_PASSWORD=$(openssl rand -hex 24 2>/dev/null) || {
+          echo "Error: openssl is required to generate the PostgreSQL password" >&2
+          return 1
+        }
+        if [ "$persist" = true ] && [ -f "$config_file" ]; then
+          bt_set_env_value "$config_file" POSTGRES_PASSWORD "$POSTGRES_PASSWORD"
+        fi
+        export POSTGRES_PASSWORD
+        ;;
+    esac
+    if ! bt_profile_contains "${COMPOSE_PROFILES:-}" timescaledb; then
+      COMPOSE_PROFILES="$(bt_append_profile "${COMPOSE_PROFILES:-}" timescaledb)"
+      if [ "$persist" = true ] && [ -f "$config_file" ]; then
+        bt_set_env_value "$config_file" COMPOSE_PROFILES "$COMPOSE_PROFILES"
+      fi
+    fi
+  elif bt_profile_contains "${COMPOSE_PROFILES:-}" timescaledb; then
+    COMPOSE_PROFILES="$(bt_remove_profile "${COMPOSE_PROFILES:-}" timescaledb)"
+    if [ "$persist" = true ] && [ -f "$config_file" ]; then
+      bt_set_env_value "$config_file" COMPOSE_PROFILES "$COMPOSE_PROFILES"
+    fi
+  fi
+  export COMPOSE_PROFILES
+}
+
 bt_configure_grafana_profile() {
   local config_file="${1:-config.env}"
   local persist="${2:-true}"
+  local grafana_enabled=false
 
   if bt_env_truthy GRAFANA_ENABLED "${GRAFANA_ENABLED:-false}"; then
+    grafana_enabled=true
+    # The bundled Grafana only reads TimescaleDB.
+    if ! bt_timescaledb_enabled; then
+      echo "Warning: GRAFANA_ENABLED=true is ignored because TIMESCALEDB_ENABLED=false; the local Grafana only reads TimescaleDB." >&2
+      grafana_enabled=false
+    fi
+  fi
+
+  if [ "$grafana_enabled" = true ]; then
     case "${GRAFANA_ADMIN_PASSWORD:-}" in
       ''|CHANGE_ME)
         echo "Error: GRAFANA_ENABLED=true requires GRAFANA_ADMIN_PASSWORD" >&2
@@ -964,7 +1042,26 @@ bt_prepare_loadgenerator() {
   esac
 }
 
-# Opt-in storage service; producer routes are public, administrative routes stay internal.
+# BreakTest DB is required on every self-host installation. A config.env that
+# disabled it (or predates the setting) is switched on before
+# bt_prepare_breaktest_db runs. The source dev stack does not call this.
+bt_require_breaktest_db() {
+  local config_file="${1:-config.env}"
+  local current="${BREAKTEST_DB_ENABLED:-}"
+  if [ -n "$current" ] && [ "$(bt_breaktest_db_enabled_value 2>/dev/null || true)" != true ]; then
+    echo "Note: BREAKTEST_DB_ENABLED=$current is no longer supported; BreakTest DB is always enabled. Setting BREAKTEST_DB_ENABLED=true in $config_file." >&2
+  fi
+  if [ -f "$config_file" ] && ! grep -q '^BREAKTEST_DB_ENABLED=true$' "$config_file"; then
+    bt_set_env_value "$config_file" BREAKTEST_DB_ENABLED true
+  fi
+  if [ -f "$config_file" ]; then
+    bt_remove_env_value "$config_file" BREAKTEST_DB_APPLICATION_PREVIEW
+  fi
+  BREAKTEST_DB_ENABLED=true
+  export BREAKTEST_DB_ENABLED
+}
+
+# Producer routes are public, administrative routes stay internal.
 bt_prepare_breaktest_db() {
   local enabled
   enabled=$(bt_breaktest_db_enabled_value) || return 1
@@ -999,6 +1096,11 @@ bt_prepare_breaktest_db() {
   fi
   if ! bt_profile_contains "${COMPOSE_PROFILES:-}" breaktest-db; then
     COMPOSE_PROFILES="$(bt_append_profile "${COMPOSE_PROFILES:-}" breaktest-db)"
+  fi
+  # Saved like the TimescaleDB profile, so Compose run from a new shell (backups,
+  # docker compose ps/logs) sees the same services; results-migration needs it.
+  if [ -f config.env ] && ! grep -q "^COMPOSE_PROFILES=${COMPOSE_PROFILES}\$" config.env; then
+    bt_set_env_value config.env COMPOSE_PROFILES "$COMPOSE_PROFILES"
   fi
   export BREAKTEST_DB_ADMIN_TOKEN COMPOSE_PROFILES
 }

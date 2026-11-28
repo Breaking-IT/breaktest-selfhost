@@ -56,8 +56,11 @@ def sync_dir(path):
     finally:os.close(fd)
 
 
-def publish(source, main_root, attach=False, owner=None):
-    """Copy a sealed bundle unchanged; ownership is recorded by the referencing test document."""
+def publish(source, main_root, attach=False, owner=None, prefix='.incoming-'):
+    """Copy a sealed bundle unchanged; ownership is recorded by the referencing test document.
+
+    The staging directory is named prefix + a random part, so a caller can find
+    and remove the ones it left behind when it was killed."""
     source=source.absolute();main_root=main_root.absolute();info=inventory(source)
     if attach and not source.name.startswith(".incoming-"):
         raise ValueError("--attach requires a hidden .incoming- staging directory")
@@ -67,7 +70,8 @@ def publish(source, main_root, attach=False, owner=None):
         raise FileExistsError(f'Destination already exists: {destination}')
     if attach and source.parent != main_root:
         raise ValueError('--attach needs a staging directory on the main root filesystem')
-    staging=source if attach else main_root/('.incoming-'+uuid.uuid4().hex)
+    if not prefix.startswith('.incoming-'):raise ValueError('staging prefix must start with .incoming-')
+    staging=source if attach else main_root/(prefix+uuid.uuid4().hex)
     if not attach:staging.mkdir()
     try:
         for item in info['files']:

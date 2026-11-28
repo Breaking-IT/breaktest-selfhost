@@ -376,9 +376,8 @@ public_url="$BT_SELECTED_PUBLIC_URL"
 section "3/3  Timezone"
 
 detected_timezone=$(detect_timezone)
-indent_echo "Used for service logs, PostgreSQL, and scheduled maintenance."
+indent_echo "Used for service logs and scheduled maintenance."
 timezone=$(prompt_default "Timezone" "$detected_timezone")
-postgres_data_path=""
 
 echo
 indent_echo "Configuring the local load generator..."
@@ -416,15 +415,10 @@ HETZNER_STORAGE_PATH=backups
 HETZNER_STORAGE_SSH_PORT=23
 HETZNER_STORAGE_SSH_KEY=
 
-GRAFANA_ENABLED=false
-GRAFANA_ADMIN_PASSWORD=
-# Comma-separated IP/CIDR ranges allowed to access /grafana through Traefik.
-# Default is localhost only. Add your public admin IP, e.g. 203.0.113.10/32.
-GRAFANA_IP_ALLOWLIST="127.0.0.1/32,::1/128"
-GRAFANA_MONITORING_DB_USER=graf_breaktest_monitoring_ro
-GRAFANA_MONITORING_DB_PASSWORD=
-# Required when Grafana is enabled behind an external TLS proxy.
-TRAEFIK_TRUSTED_PROXY_IPS=
+# Results and synthetic monitoring are stored in BreakTest DB. New
+# installations run without TimescaleDB, pg-proxy and the local Grafana.
+TIMESCALEDB_ENABLED=false
+BREAKTEST_DB_ENABLED=true
 
 AI_ASSISTANT_ENABLED=$ai_assistant_enabled
 HERMES_URL=http://ai-assistant:8080
@@ -434,35 +428,8 @@ JWT_SECRET_KEY=$(random_hex 32)
 CREDENTIAL_ENCRYPTION_KEY=$(credential_key)
 MONGO_INITDB_ROOT_USERNAME=admin
 MONGO_INITDB_ROOT_PASSWORD=$(random_hex 24)
-POSTGRES_USER=admin
-POSTGRES_PASSWORD=$(random_hex 24)
 
 MONGO_DATABASE=breakingit
-
-POSTGRES_DATA_PATH=$postgres_data_path
-POSTGRES_SHM_SIZE=256mb
-POSTGRES_MAX_CONNECTIONS=100
-POSTGRES_MAX_WORKER_PROCESSES=64
-POSTGRES_MAX_PARALLEL_WORKERS=16
-POSTGRES_MAX_BG_WORKERS=32
-POSTGRES_MAX_WAL_SIZE=1GB
-POSTGRES_TIMEZONE=$timezone
-POSTGRES_FSYNC=off
-POSTGRES_SYNCHRONOUS_COMMIT=off
-POSTGRES_FULL_PAGE_WRITES=on
-# For a benchmark without replication/PITR, minimal requires max_wal_senders=0.
-POSTGRES_WAL_LEVEL=minimal
-POSTGRES_MAX_WAL_SENDERS=0
-POSTGRES_WORK_MEM=64MB
-# Compression is enabled by default; set either direct-compression flag to false to opt out.
-TIMESCALEDB_ENABLE_DIRECT_COMPRESS_COPY=true
-TIMESCALEDB_ENABLE_IN_MEMORY_RECOMPRESSION=true
-TIMESCALEDB_ENABLE_DIRECT_COMPRESS_ON_CAGG_REFRESH=true
-
-PG_PROXY_MAX_CONNS=100
-PG_PROXY_MAX_INFLIGHT=512
-PG_PROXY_COPY_TIMEOUT_SEC=60
-PG_PROXY_MAX_BODY_BYTES=67108864
 
 LOAD_GENERATOR_TOKEN=local-token
 LOAD_GENERATOR_NAME=loadgenerator

@@ -77,6 +77,19 @@ resolve_compose_container() {
     printf '%s' "$container_id"
 }
 
+# Installations without TimescaleDB (TIMESCALEDB_ENABLED=false, the default for
+# new installations) have no PostgreSQL data to dump. Anywhere else TimescaleDB
+# may hold results that exist nowhere else, so a stopped TimescaleDB fails the
+# backup instead of publishing an archive without them.
+POSTGRES_BACKUP=1
+POSTGRES_SKIP_REASON=
+case "$(printf '%s' "${TIMESCALEDB_ENABLED:-}" | tr '[:upper:]' '[:lower:]')" in
+    false|0|no|off)
+        POSTGRES_BACKUP=0
+        POSTGRES_SKIP_REASON='TIMESCALEDB_ENABLED=false'
+        ;;
+esac
+
 if [[ -n ${BREAKTEST_COMPOSE_PROJECT_NAME:-} ]]; then
     if docker compose version >/dev/null 2>&1; then
         DOCKER_COMPOSE=(docker compose)
@@ -88,11 +101,22 @@ if [[ -n ${BREAKTEST_COMPOSE_PROJECT_NAME:-} ]]; then
     COMPOSE_ARGS=(-p "$BREAKTEST_COMPOSE_PROJECT_NAME")
     [[ ! -f version.env ]] || COMPOSE_ARGS+=(--env-file version.env)
     [[ ! -f config.env ]] || COMPOSE_ARGS+=(--env-file config.env)
-    POSTGRES_CONTAINER=$(resolve_compose_container "$POSTGRES_CONTAINER")
+    if (( POSTGRES_BACKUP == 1 )); then
+        postgres_container_id=$("${DOCKER_COMPOSE[@]}" "${COMPOSE_ARGS[@]}" ps -q "$POSTGRES_CONTAINER" 2>/dev/null | head -n 1) || postgres_container_id=
+        if [[ -n $postgres_container_id ]]; then
+            POSTGRES_CONTAINER=$postgres_container_id
+        else
+            die "Compose service $POSTGRES_CONTAINER is not running; TimescaleDB may hold results that are not in BreakTest DB yet. Start it, or set TIMESCALEDB_ENABLED=false once nothing uses it"
+        fi
+    fi
     MONGO_CONTAINER=$(resolve_compose_container "$MONGO_CONTAINER")
 else
     DOCKER_COMPOSE=()
     COMPOSE_ARGS=()
+    if (( POSTGRES_BACKUP == 1 )) &&
+        [[ $(docker inspect --format '{{.State.Running}}' "$POSTGRES_CONTAINER" 2>/dev/null) != true ]]; then
+        die "container $POSTGRES_CONTAINER is not running; TimescaleDB may hold results that are not in BreakTest DB yet. Start it, or set TIMESCALEDB_ENABLED=false once nothing uses it"
+    fi
 fi
 
 TIMESTAMP=${BACKUP_TIMESTAMP:-$(date +%Y%m%d_%H%M%S)}
@@ -116,6 +140,7 @@ DB_PIDS=()
 BACKUP_APP_PREFIX="breaktest_backup_${TIMESTAMP}_$$"
 
 terminate_backup_database_sessions() {
+    (( POSTGRES_BACKUP == 1 )) || return 0
     (( DATABASE_BACKUPS_STARTED == 1 )) || return 0
     (( DATABASE_SESSIONS_TERMINATED == 0 )) || return 0
     DATABASE_SESSIONS_TERMINATED=1
@@ -210,6 +235,9 @@ fi
 chmod 700 "$BACKUP_DIR"
 
 log "Starting full backup: $TIMESTAMP"
+if (( POSTGRES_BACKUP == 0 )); then
+    log "Skipping PostgreSQL/TimescaleDB backup: $POSTGRES_SKIP_REASON"
+fi
 
 validate_postgres_tools() {
     docker exec "$POSTGRES_CONTAINER" pg_dump --version >/dev/null 2>&1 \
@@ -268,6 +296,8 @@ backup_breaktest_db() {
     local output_file="$BACKUP_DIR/breaktest_db_data.tar"
 
     if [[ -z ${BREAKTEST_DB_DATA_PATH:-} ]] && ! docker volume inspect "$volume_name" >/dev/null 2>&1; then
+        # Without a PostgreSQL backup every result lives in BreakTest DB.
+        (( POSTGRES_BACKUP == 1 )) || die "BreakTest DB volume not found: $volume_name; it holds all results, so the backup cannot be complete"
         log "BreakTest DB volume not found: $volume_name; skipping BreakTest DB backup"
         return 0
     fi
@@ -281,7 +311,8 @@ root = Path('/source')
 with tarfile.open(fileobj=sys.stdout.buffer, mode='w|') as archive:
     for top in root.iterdir():
         # Host metrics are telemetry whose segments are merged while the store runs.
-        if top.name not in ('.monitoring', '.host-metrics') and not top.name.startswith(('.incoming-', '.deleted-')):
+        # The results copy's private work files are temporary and change while it runs.
+        if top.name not in ('.monitoring', '.host-metrics', '.results-migration') and not top.name.startswith(('.incoming-', '.deleted-')):
             archive.add(top, './'+top.name)
     for t in (root/'.monitoring').glob('*'):
         prefix = './.monitoring/'+t.name+'/'
@@ -319,6 +350,7 @@ breaktest_db_volume_bytes() {
         for entry in /source/* /source/.[!.]* /source/..?*; do
             [ -e "$entry" ] || [ -L "$entry" ] || continue
             [ "$entry" = /source/.host-metrics ] && continue
+            [ "$entry" = /source/.results-migration ] && continue
             walked=$(du -sk "$entry")
             size=$(( size + ${walked%%[!0-9]*} ))
         done
@@ -526,14 +558,16 @@ preflight_disk_space() {
     local available_kb available_bytes required_bytes
     local gib=$((1024 * 1024 * 1024))
 
-    [[ -n $POSTGRES_PASS ]] || die 'PostgreSQL password is not configured'
-    for dbname in "${DB_NAMES[@]}"; do
-        size_bytes=$(database_size_bytes "$dbname") \
-            || die "failed to determine database size: $dbname"
-        [[ $size_bytes =~ ^[0-9]+$ ]] \
-            || die "invalid database size returned for $dbname"
-        total_database_bytes=$((total_database_bytes + size_bytes))
-    done
+    if (( POSTGRES_BACKUP == 1 )); then
+        [[ -n $POSTGRES_PASS ]] || die 'PostgreSQL password is not configured'
+        for dbname in "${DB_NAMES[@]}"; do
+            size_bytes=$(database_size_bytes "$dbname") \
+                || die "failed to determine database size: $dbname"
+            [[ $size_bytes =~ ^[0-9]+$ ]] \
+                || die "invalid database size returned for $dbname"
+            total_database_bytes=$((total_database_bytes + size_bytes))
+        done
+    fi
 
     available_kb=$(df -Pk "$BACKUP_PATH" | awk 'NR == 2 { print $4 }') \
         || die 'failed to determine available backup disk space'
@@ -653,21 +687,23 @@ if [[ -n ${BREAKTEST_DB_DATA_PATH:-} ]]; then
     BREAKTEST_DB_VOLUME=$BREAKTEST_DB_DATA_PATH
 fi
 backup_config_env
-validate_postgres_tools
 
 DB_NAMES=()
-if [[ ${DB_LIST+x} == x ]]; then
-    parse_db_list "$DB_LIST"
-else
-    DB_LIST=$(get_dynamic_db_list) \
-        || die 'failed to retrieve customer database list from MongoDB'
-    parse_db_list "$DB_LIST"
-    register_database postgres
-fi
+if (( POSTGRES_BACKUP == 1 )); then
+    validate_postgres_tools
+    if [[ ${DB_LIST+x} == x ]]; then
+        parse_db_list "$DB_LIST"
+    else
+        DB_LIST=$(get_dynamic_db_list) \
+            || die 'failed to retrieve customer database list from MongoDB'
+        parse_db_list "$DB_LIST"
+        register_database postgres
+    fi
 
-# The shared monitoring database is not part of the customer list, but it is
-# part of the installation backup and must be included explicitly.
-ensure_database "$MONITORING_DB_NAME"
+    # The shared monitoring database is not part of the customer list, but it is
+    # part of the installation backup and must be included explicitly.
+    ensure_database "$MONITORING_DB_NAME"
+fi
 preflight_disk_space
 
 backup_grafana "${COMPOSE_PROJECT_NAME}_grafana_data"

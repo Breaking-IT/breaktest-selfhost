@@ -2,6 +2,22 @@
 
 Historical releases before this release history was introduced may not have notes.
 
+## 26.11.7 — 2026-11-28
+
+### Results storage and JMeter
+
+- New self-host installations store load tests and synthetic monitoring in BreakTest DB and start without TimescaleDB, pg-proxy or local Grafana. Stock Apache JMeter now writes results directly to BreakTest DB through the bundled BackendListener plugin.
+
+### Upgrading an existing installation
+
+- Keep a restore-tested backup before upgrading. Existing TimescaleDB installations keep running while BreakTest switches new tests to BreakTest DB and copies finished tests in the background. Each test starts reading from BreakTest DB after its copy is verified. The copy resumes after a restart. Synthetic monitors pause during their customer's cutover and resume afterwards.
+- SuperAdmins can follow progress on the Customers page. Keep TimescaleDB enabled while any customer shows **Needs attention**. Once all customers show **Done**, the next interactive `./start.sh` offers to retire TimescaleDB, pg-proxy and local Grafana. The existing TimescaleDB data volume is preserved. Unattended upgrades leave this decision to the operator.
+- The bundle upgrades older MongoDB 9.0 patch versions to 9.0.8 and Traefik to 3.8.0. The self-host migration tool requires Docker Engine 25 or newer.
+
+### AI analysis
+
+- The assistant now runs Hermes Agent 0.23.5. Automated test analysis receives zero tools through the gateway. Interactive chat retains its configured tools, including on the next turn in the same session.
+
 ## 26.11.6 — 2026-11-26
 
 ### System Monitoring

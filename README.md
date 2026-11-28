@@ -8,9 +8,9 @@ This repository contains the public deployment bundle for running BreakTest from
 > commits or pull requests against this repository will be overwritten by the
 > next release — please report issues to BreakTest support instead.
 
-## Prepare MongoDB 8.3.9 for 9.0.4
+## Prepare MongoDB 8.3.9 for 9.0.8
 
-The updated lifecycle scripts target MongoDB 9.0.4 (verified on 2026-10-21).
+The updated lifecycle scripts target MongoDB 9.0.8.
 They inspect the existing standalone server before Compose removes its
 container. FCV is server-wide: customers on the same server share it. Each
 independent installation is checked separately.
@@ -27,23 +27,24 @@ script. It cannot run the new preflight during that invocation. To keep this
 path safe, Compose defaults to 8.3.9 when no `MONGODB_VERSION` is configured.
 If a customer runs only the old `upgrade.sh`, that first invocation safely
 updates the backend on MongoDB 8.3.9; migration 17 prepares FCV 8.3. Run the
-now-updated `upgrade.sh` again to finish the 9.0.4 upgrade. Updated launchers
+now-updated `upgrade.sh` again to finish the 9.0.8 upgrade. Updated launchers
 restart themselves after `git pull`, so subsequent bundle upgrades run the
 new code immediately.
 
-After preflight succeeds, the updated scripts persist `MONGODB_VERSION=9.0.4`
+After preflight succeeds, the updated scripts persist `MONGODB_VERSION=9.0.8`
 in `config.env` before starting MongoDB. This prevents later Compose calls from
 selecting the 8.3 fallback. An explicit 8.3.9 pin is respected; remove it or
-select 9.0.4 when ready. The upgrade waits for service health before cleaning
-up superseded images.
+select 9.0.8 when ready. A saved older 9.0 patch (such as 9.0.4) moves to
+9.0.8 on `upgrade.sh`, because patch releases within 9.0 need no FCV step.
+The upgrade waits for service health before cleaning up superseded images.
 
 The automatic sequence is:
 
 - An 8.2 server at FCV 8.2 first starts MongoDB 8.3.9 on the same volume.
 - An 8.3 server at FCV 8.2 advances to FCV 8.3, which is read back and verified.
-- An 8.3 server already at FCV 8.3 proceeds directly to MongoDB 9.0.4.
+- An 8.3 server already at FCV 8.3 proceeds directly to MongoDB 9.0.8.
 - A 9.0 server at FCV 8.3 or 9.0 is left prepared; it is never downgraded.
-- A fresh installation without an existing data volume starts 9.0.4 directly.
+- A fresh installation without an existing data volume starts 9.0.8 directly.
 
 Authentication failures, unsupported versions, replica sets/sharded deployments,
 and unfinished FCV transitions stop the upgrade. After each verified check and
@@ -80,7 +81,7 @@ identified in the current backend queries.
    database backup and test restoring it into an isolated deployment. Retain
    the deployment configuration and application images. Never copy a live
    WiredTiger data directory as a backup.
-2. Test the upgrade in staging, then select `MONGODB_VERSION=9.0.4` in
+2. Test the upgrade in staging, then select `MONGODB_VERSION=9.0.8` in
    `config.env` (or let the updated scripts select it). Use `./upgrade.sh` or `./start.sh` so the
    preflight runs; direct `docker compose up` bypasses this protection.
 3. Watch for the verified FCV 8.3 message before the 9.0 container starts. If
@@ -98,7 +99,7 @@ identified in the current backend queries.
 
 5. Verify MongoDB health and logs, backend health, login, customer/scenario/test
    reads and writes, a short test run, and backup/restore with tools supporting
-   MongoDB 9.0. For upgraded databases, expect server 9.0.4 and FCV 8.3;
+   MongoDB 9.0. For upgraded databases, expect server 9.0.8 and FCV 8.3;
    fresh databases start at FCV 9.0. Retain FCV 8.3 during a burn-in period.
 6. Once the deployment is validated and a return to 8.3 is no longer expected,
    explicitly enable the 9.0 features:
@@ -131,6 +132,85 @@ References: [9.0 release notes](https://www.mongodb.com/docs/manual/release-note
 - `openssl`
 - Network access to `https://breaktest.io` for pairing and startup validation
 
+## Services and storage
+
+A new installation runs Traefik, the frontend, the backend, MongoDB, BreakTest
+DB and the local load generator. Test results and synthetic monitoring are
+stored in BreakTest DB, which is always enabled (`BREAKTEST_DB_ENABLED=true`).
+
+TimescaleDB, pg-proxy and the local Grafana are only used by installations that
+already ran them. They are controlled by `TIMESCALEDB_ENABLED`:
+
+- `./install.sh` writes `TIMESCALEDB_ENABLED=false`; these services are not
+  started and no PostgreSQL, pg-proxy or Grafana settings are written.
+- An existing `config.env` without the setting keeps TimescaleDB when it has a
+  `POSTGRES_PASSWORD`: `./start.sh` and `./upgrade.sh` write
+  `TIMESCALEDB_ENABLED=true` and add the `timescaledb` Compose profile, so the
+  services keep running while the backend copies their data to BreakTest DB.
+- Grafana is only started with `TIMESCALEDB_ENABLED=true`; with TimescaleDB
+  disabled, `GRAFANA_ENABLED=true` is ignored with a warning.
+
+### Automatic copy to BreakTest DB
+
+With TimescaleDB enabled, the `results-migration` service copies the existing
+data to BreakTest DB in the background. No command is needed. For each customer
+it:
+
+1. switches the customer to BreakTest DB, so new tests are stored there. Every
+   customer is switched once, before any history is copied; a customer an
+   administrator switches back afterwards stays on TimescaleDB;
+2. copies every finished test, verifies it row by row and then reads it from
+   BreakTest DB. Until then the test keeps reading TimescaleDB;
+3. moves Synthetic Monitoring. New runs are held back while the history is
+   copied. Customers with active monitors switch in the last minutes of an hour:
+   their monitors pause until the finished hours are copied, then resume on
+   BreakTest DB. When a run continues past the hour, the next attempt pauses
+   10 minutes earlier (at most 30 minutes before the hour). One pause lasts at
+   most `MIGRATION_MONITORING_PAUSE_LIMIT_SECONDS` (default 3600), waiting for
+   runs and copying together. After four attempts that did not fit, the switch
+   is tried once a day and the Customers page shows why; shorter monitors,
+   disabling long ones for an hour, or a higher limit let it finish. The pause
+   is a lease the service renews, never past that limit: if the service stops,
+   monitors resume within five minutes.
+
+TimescaleDB is only read. The copy resumes after a restart. The disk reserve is
+5% of the BreakTest DB disk, at least 5 GiB: a test copy starts only with twice
+the reserve free, and stops (to retry later) as soon as free space falls below
+the reserve, so live tests keep room. A test that changed while it was copied is
+retried within minutes; a test refused for a reason in its data is retried by
+the next release and keeps reading TimescaleDB. After a pass the service checks hourly for tests
+that were still running. SuperAdmins see the progress, and any test that was not
+copied with the reason, on the Customers page. A customer shows *Needs
+attention* while a finished test cannot be copied (its results are only in
+TimescaleDB), so do not turn TimescaleDB off then. Work files are kept in
+`.results-migration` under the BreakTest DB data path, removed after each
+verified test, and left out of `full_backup.sh`. After a restart the service
+first removes what an interrupted copy left: its work files, bundles it was
+publishing and monitoring segments it had not published.
+
+### Turning TimescaleDB off
+
+When the copy has finished for every customer (the Customers page says *Done*),
+the next `./start.sh` run in a terminal asks once whether to stop running
+TimescaleDB, pg-proxy and Grafana. Answering yes sets `TIMESCALEDB_ENABLED=false`
+in `config.env`, removes those containers and the copy service, and restarts
+BreakTest without them: the installation is migrated. Answering no sets
+`TIMESCALEDB_RETIREMENT_DECLINED=true` and it is not asked again; setting
+`TIMESCALEDB_ENABLED=false` yourself works at any time. An unattended start
+(upgrade, systemd) never waits for an answer and only prints how to do it. While
+any customer still needs attention, nothing is asked, because some results are
+only in TimescaleDB.
+
+Nothing is deleted. The TimescaleDB data stays in the `<project>_timescaledb_data`
+volume (or `POSTGRES_DATA_PATH`), and `TIMESCALEDB_ENABLED=true` brings it back.
+Remove it yourself, after a backup, once you no longer need it.
+
+After TimescaleDB is turned off (`TIMESCALEDB_ENABLED=false`), copied tests are
+read, backed up, cleared by retention and deleted from their BreakTest DB copy.
+Restoring a backup of a copied test makes the restored data the test's own.
+Clearing raw requests or errors of a copied test, by hand or by retention, clears
+them in TimescaleDB and in the copy.
+
 ## Install
 
 Run the guided installer:
@@ -157,17 +237,20 @@ selects `process` mode if the probe fails. On a first install, `./start.sh`
 performs that probe immediately after pulling the image and falls back to
 process mode if needed.
 
-It writes `config.env` and generates local MongoDB, PostgreSQL, JWT, and credential-encryption secrets.
-Image namespace, Compose project name, single-customer generator scope,
-Docker-managed TimescaleDB storage, and disabled AI are safe installer defaults.
+It writes `config.env` and generates local MongoDB, JWT, and credential-encryption secrets.
+Image namespace, Compose project name, single-customer generator scope, and
+disabled AI are safe installer defaults.
 They remain editable in `config.env` after installation.
-The configured timezone controls service logs, PostgreSQL defaults, and the
+The configured timezone controls service logs and the
 daily retention cleanup schedule (03:00 in that timezone). Dates in the web
 interface are rendered in each viewer's browser timezone.
 
 Full backups are written to `BACKUP_PATH`. Each archive includes `config.env`
-alongside MongoDB, PostgreSQL, and Grafana data so restore has the matching
-secrets. Fresh generated configurations keep the two newest timestamped
+alongside MongoDB, BreakTest DB and, on installations that still run them,
+PostgreSQL and Grafana data so restore has the matching secrets. With
+`TIMESCALEDB_ENABLED=false` the backup logs that it skips PostgreSQL and backs
+up everything else. Otherwise a stopped TimescaleDB fails the backup: it may
+still hold results that are not copied yet. Fresh generated configurations keep the two newest timestamped
 archives with `LOCAL_BACKUP_RETENTION_COUNT=2`; an older `config.env` without
 that key keeps all existing archives on its first run. For Hetzner Storage Box,
 `BACKUP_INSTALLATION_NAME` is optional for backward compatibility: leaving it
@@ -178,7 +261,7 @@ should run in a durable shell or service session: interrupting the command
 aborts the backup and terminates only the database dump sessions owned by that
 run. `MAX_PARALLEL` controls concurrent PostgreSQL dumps, while
 `BACKUP_DISK_HEADROOM_GB` adds free-space headroom to the preflight check.
-When BreakTest DB is enabled, the backup also contains its results volume
+The backup contains the BreakTest DB results volume
 (`breaktest_db_data.tar`). Restore those results with
 `./restore_breaktest_db.sh backups/full_backup_<timestamp>.tar`, together with
 MongoDB from the same archive; existing results are never overwritten.
@@ -220,6 +303,7 @@ Then start:
 
 ## TimescaleDB configuration
 
+This section only applies with `TIMESCALEDB_ENABLED=true`.
 Set database tuning values in `config.env`, then run `./start.sh` to recreate
 services whose Compose configuration changed. A plain container restart does
 not apply a changed Compose command. Schedule this outside active tests because
@@ -355,7 +439,8 @@ customer. Service-provider deployments can change these advanced settings in
 
 ## Grafana
 
-Grafana is disabled by the guided installer. To enable it later, set:
+The local Grafana reads TimescaleDB and is only available with
+`TIMESCALEDB_ENABLED=true`. It is disabled by default. To enable it, set:
 
 ```env
 GRAFANA_ENABLED=true
@@ -448,7 +533,7 @@ docker compose --env-file version.env --env-file config.env \
   -f docker-compose.yaml -p "${BREAKTEST_COMPOSE_PROJECT_NAME:-breaktest}" down -v
 ```
 
-TimescaleDB uses the project-scoped Docker volume by default. To store its
+With `TIMESCALEDB_ENABLED=true`, TimescaleDB uses the project-scoped Docker volume by default. To store its
 database on a dedicated host disk, configure an absolute path in `config.env`:
 
 ```env
@@ -579,30 +664,24 @@ history was introduced may not have notes; missing coverage is labelled.
 The check never installs updates automatically.
 
 
-### Opt-in BreakTest DB
+### BreakTest DB
 
 The release pipeline publishes `breakingit/breaktest-db` for Linux amd64 and
 arm64 alongside the other images. `version.env` pins `BREAKTEST_DB_VERSION`;
 the standard global `BREAKTEST_VERSION` override also applies to this image.
 Use a bundle released with BreakTest DB support; older releases do not have this image.
 
-To enable the service in a self-host installation, set in `config.env`:
+BreakTest DB is required on every self-host installation. `./start.sh` and
+`./upgrade.sh` set `BREAKTEST_DB_ENABLED=true` in `config.env`, also when it was
+`false`, and remove the former `BREAKTEST_DB_APPLICATION_PREVIEW` flag. Keep the
+existing admin token. No volume or customer setting needs to change.
 
-```sh
-BREAKTEST_DB_ENABLED=true
-```
-
-When upgrading an existing configuration, `./start.sh` and `./upgrade.sh` replace the
-former `BREAKTEST_DB_APPLICATION_PREVIEW` flag in `config.env` with `BREAKTEST_DB_ENABLED`
-(`1` becomes `true`). `true`/`false` are preferred; `1`/`0`, `yes`/`no` and `on`/`off` are
-also accepted in any case, and any other value stops startup. Keep the existing admin token.
-No volume or customer setting needs to change.
-
-Then run `./start.sh` (or `./upgrade.sh` to install the new bundle first). The scripts
-add the `breaktest-db` profile before pulling images and generate/persist an admin
-token if missing. The backend and the local load generator use the internal service
+The scripts add the `breaktest-db` profile before pulling images and
+generate/persist an admin token if missing. The backend and the local load generator use the internal service
 URL; remote load generators automatically write through `BREAKTEST_PUBLIC_URL` and
-Traefik, the same rule as the TimescaleDB proxy. Set `BREAKTEST_DB_INGEST_URL` only
+Traefik. Synthetic monitoring writes (`/ingest/batch` and `/upsert/*` with a
+`Bearer smdb.` credential) are also routed to BreakTest DB by Traefik, so they do
+not need pg-proxy. Set `BREAKTEST_DB_INGEST_URL` only
 to send every generator to another origin. Only producer POST routes are exposed;
 administration/query endpoints remain inside the Docker network.
 
@@ -617,8 +696,8 @@ when stopping/upgrading. The ordinary load-generator image now includes the Brea
 k6 writer and the BreakTest/JMeter-fork listener, alongside TimescaleDB support.
 After upgrading existing generators, choose the customer storage setting in the UI.
 
-TimescaleDB remains the default;
-no customer settings or existing results are migrated by installation or upgrade.
+On installations that still run TimescaleDB, the backend copies the existing
+TimescaleDB data to BreakTest DB in the background.
 
 ## Native Rust backend
 

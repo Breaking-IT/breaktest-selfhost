@@ -188,9 +188,20 @@ if [ -f version.env ]; then
 fi
 # shellcheck disable=SC1091
 source config.env
-MONGODB_VERSION="${MONGODB_VERSION:-9.0.4}"
-bt_validate_postgres_wal_settings
+MONGODB_VERSION="${MONGODB_VERSION:-9.0.8}"
+# A 9.0 patch release needs no FCV step, so an older saved 9.0 patch moves to
+# this bundle's patch. Other versions stay as configured.
+case "$MONGODB_VERSION" in
+  9.0.[0-7]) MONGODB_VERSION=9.0.8 ;;
+esac
 set +a
+# BreakTest DB is always on; TimescaleDB (with pg-proxy and Grafana) only for
+# installations that already use it.
+bt_require_breaktest_db config.env
+bt_configure_timescaledb config.env
+if bt_timescaledb_enabled; then
+  bt_validate_postgres_wal_settings
+fi
 bt_apply_image_version_overrides config.env
 
 bt_configure_public_runtime config.env
@@ -219,7 +230,9 @@ prepare_postgres_data_path() {
   echo "TimescaleDB data: bind mount $data_path"
 }
 
-prepare_postgres_data_path
+if bt_timescaledb_enabled; then
+  prepare_postgres_data_path
+fi
 
 if grep -q '^BREAKTEST_VERSION=..*' config.env; then
   echo "Warning: BREAKTEST_VERSION override in config.env is active: ${BREAKTEST_VERSION}"

@@ -108,6 +108,10 @@ def skip_reason(t):
     """Why a TimescaleDB test is left out of a copy, and whether waiting could change that."""
     if t.get('status') not in (None, 'stopped', 'finished', 'completed') or t.get('endTime') is None:
         return 'not finalized', True
+    # A stop sets endTime before finalization writes the summary.
+    if (t.get('stopOperation') or {}).get('state') in ('stopping', 'finalizing') or \
+            (t.get('finalizationActivity') or {}).get('state') == 'active':
+        return 'not finalized', True
     if t.get('engine', 'breaktest') not in ('breaktest', 'jmeter', 'k6'):
         return 'unsupported engine', False
     return 'finalized without a stored summary', False
@@ -232,6 +236,44 @@ def post(url,path,obj,token,headers=None):
     body=obj if isinstance(obj,bytes) else json.dumps(obj).encode()
     req=urllib.request.Request(url.rstrip('/')+path,data=body,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json',**(headers or {})})
     with urllib.request.urlopen(req,timeout=600) as r:return json.load(r)
+
+class ProcessStaging:
+    """A private BreakTest DB process for encoding, for runs inside the BreakTest DB image.
+
+    Used by the automatic migration service, which has the storage binary but no Docker.
+    """
+    def __init__(self,work):
+        import socket
+        self.work=work;self.token=secrets.token_hex(32);self.process=None
+        (work/'storage').mkdir(mode=0o700)
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1',0));port=probe.getsockname()[1]
+        self.url=f'http://127.0.0.1:{port}'
+        binary=os.environ.get('BREAKTEST_DB_BINARY','/usr/local/bin/breaktest-db')
+        self.log=(work/'service.log').open('wb')
+        # The service only needs its own token; it must not see the migration's credentials.
+        env={k:v for k,v in os.environ.items() if not k.startswith(('MIGRATION_','MONGO','POSTGRES','PG'))}
+        try:
+            self.process=subprocess.Popen([binary,'serve',str(work/'storage'),f'127.0.0.1:{port}'],
+                env={**env,'BREAKTEST_DB_ADMIN_TOKEN':self.token},stdout=self.log,stderr=subprocess.STDOUT)
+            for _ in range(100):
+                if self.process.poll() is not None:raise RuntimeError('Staging service exited')
+                try:self.call('/health',{});return
+                except OSError:time.sleep(.1)
+            raise RuntimeError('Staging service unavailable')
+        except BaseException:
+            self.close()
+            raise
+    def call(self,path,obj,token=None,headers=None):return post(self.url,path,obj,token or self.token,headers)
+    def close(self):
+        if self.process and self.process.poll() is None:
+            self.process.terminate()
+            try:self.process.wait(timeout=40)
+            except subprocess.TimeoutExpired:self.process.kill();self.process.wait()
+        self.log.close()
+
+def staging(image,work):
+    return ProcessStaging(work) if os.environ.get('MIGRATION_STAGING')=='process' else Staging(image,work)
 
 class Staging:
     def __init__(self,image,work):
@@ -425,8 +467,12 @@ def enable_customer_selection(db, record, main_url):
     marker=post(main_url,'/runs/'+record['run_id']+'/bundle',{},os.environ['BREAKTEST_DB_ADMIN_TOKEN'])
     if marker!=record['bundle']:raise ValueError('Application reader has a different bundle')
     verified=post(main_url,'/runs/'+record['run_id']+'/verify',{},os.environ['BREAKTEST_DB_ADMIN_TOKEN'])
+    # The fingerprints describe the source; streams cleared since are empty.
+    cleared=set(record.get('cleared_streams',()))
+    empty={'rows':0,'sha256_multiset_sum':'0'*64}
     for table,want in record['fingerprints'].items():
-        if table!='load_generator_metrics' and verified.get(table,{'rows':0,'sha256_multiset_sum':'0'*64})!=want:
+        if table in cleared:want=empty
+        if table!='load_generator_metrics' and verified.get(table,empty)!=want:
             raise ValueError('Application copy fingerprint mismatch: '+table)
     want=record['fingerprints'].get('load_generator_metrics',{'rows':0,'sha256_multiset_sum':'0'*64})
     # Cover the whole source monitoring range recorded at copy time. Records from
@@ -572,6 +618,47 @@ def failure_message(exc):
     return f'{type(exc).__name__}; check connectivity to MongoDB, PostgreSQL and BreakTest DB'
 
 
+PUBLICATIONS='results_migration_publications'
+
+
+def remove_published(db, main_url, main_root, rid):
+    """Remove a bundle this migration published that no test or record uses.
+
+    Returns True when it is gone. BreakTest DB removes a run it has open; a run it
+    never opened is removed under the run's publication lock."""
+    import fcntl
+    if db.tests.find_one({'breaktestDb.run_id':rid},{'_id':1}) or db.results_storage_migrations.find_one({'run_id':rid,'state':'verified'},{'_id':1}):
+        return False
+    try:
+        post(main_url,f'/runs/{rid}/delete',{},os.environ['BREAKTEST_DB_ADMIN_TOKEN'])
+    except urllib.error.HTTPError as exc:
+        if exc.code!=404:raise
+    destination=Path(main_root)/rid
+    with (Path(main_root)/('.publish-'+rid+'.lock')).open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        if destination.exists() and not destination.is_symlink():shutil.rmtree(destination)
+    return True
+
+
+def recover_publications(db, main_url, main_root):
+    """Finish what a copy that stopped after publishing a bundle left open.
+
+    A publication is recorded before the bundle gets its final name and removed
+    once the copy is registered. A test that still waits for its copy finds the
+    bundle and registers it on its next attempt; a bundle whose test is gone, or
+    no longer reads TimescaleDB, is removed."""
+    from bson import ObjectId
+    for intent in list(db[PUBLICATIONS].find({})):
+        rid,key=intent['_id'],intent['test_id']
+        if db.results_storage_migrations.find_one({'_id':key,'state':'verified'},{'_id':1}):
+            db[PUBLICATIONS].delete_one({'_id':rid});continue
+        t=db.tests.find_one({'_id':ObjectId(key)} if ObjectId.is_valid(key) else {'_id':key})
+        if t and t.get('resultsStorageBackend','timescaledb')=='timescaledb' and copy_eligible(t):
+            continue
+        if remove_published(db,main_url,main_root,rid):
+            db[PUBLICATIONS].delete_one({'_id':rid})
+
+
 def copy_test(a, db, t, customer, config, image, work):
     import psycopg2
     rid=str(t.get('runId') or t['_id']);key=str(t['_id'])
@@ -596,7 +683,7 @@ def copy_test(a, db, t, customer, config, image, work):
         raise ValueError('An incomplete migration record needs operator review')
     reader_health = post(a.main_url,'/health',{},os.environ['BREAKTEST_DB_ADMIN_TOKEN'])
     if not reader_health.get('retained_timescaledb_v1'):raise ValueError('Upgrade the application storage reader before copying retained history')
-    attempt=work/(key+'-'+uuid.uuid4().hex[:10]);attempt.mkdir(mode=0o700);service=None
+    attempt=work/(key+'-'+uuid.uuid4().hex[:10]);attempt.mkdir(mode=0o700);service=None;published=False
     try:
         started = time.monotonic()
         print(f'{key}: exporting TimescaleDB results', flush=True)
@@ -637,10 +724,15 @@ def copy_test(a, db, t, customer, config, image, work):
             if not coverage.get('run_complete'):raise ValueError('Existing destination is incomplete')
         else:
             print(f'{key}: staging {rows:,} rows', flush=True)
-            service=Staging(image,attempt);origin,coverage,verified=encode(service,rid,customer,paths,stats,hardware_snapshot(t,db),retained_header,reader_health)
+            service=staging(image,attempt);origin,coverage,verified=encode(service,rid,customer,paths,stats,hardware_snapshot(t,db),retained_header,reader_health)
             source=attempt/'storage'/rid/'data';marker=inventory(source)
             if db.tests.find_one(guard(t)) is None:raise ValueError('Test changed during copy')
-            publish(source,a.main_root.resolve(),owner=getattr(a,'target_owner',None))
+            # Recorded first: a stop between publishing and registering leaves a
+            # bundle under its final name, which recover_publications then finds.
+            db[PUBLICATIONS].replace_one({'_id':rid},{'test_id':key,'customer_id':customer,'at':dt.datetime.now(dt.timezone.utc)},upsert=True)
+            publish(source,a.main_root.resolve(),owner=getattr(a,'target_owner',None),
+                    prefix=getattr(a,'staging_prefix','.incoming-'))
+            published=True
         opened=main_call('/runs/'+rid+'/bundle',{})
         if opened!=marker:raise ValueError('Main did not open the expected bundle')
         if main_call('/runs/'+rid+'/query',{'table':'retained_snapshot'})!=retained_header:raise ValueError('Main retained aggregates or summaries differ from source')
@@ -649,6 +741,7 @@ def copy_test(a, db, t, customer, config, image, work):
         if monitor['rows']:record['monitoring_range_us']=[monitor['min_us'],monitor['max_us']]
         if db.tests.find_one(guard(t)) is None:raise ValueError('Test changed before migration registration')
         db.results_storage_migrations.insert_one(record);save(attempt/'verified.json',record)
+        db[PUBLICATIONS].delete_one({'_id':rid})
         if getattr(a,'enable_customer_selection',False):enable_customer_selection(db,record,a.main_url)
         print(f'{key}: copied and verified in {time.monotonic() - started:.1f}s (original test routing retained)', flush=True)
         return 'copied'
@@ -659,7 +752,16 @@ def copy_test(a, db, t, customer, config, image, work):
         print(f'{key}: skipped: source has no result rows for this test', flush=True)
         return 'empty'
     except Exception as e:
-        save(attempt/'failed.json',{'error_type':type(e).__name__,'message':'Migration failed; source/routing retained. Inspect local service log and rerun only after resolving the cause.'});raise
+        save(attempt/'failed.json',{'error_type':type(e).__name__,'message':'Migration failed; source/routing retained. Inspect local service log and rerun only after resolving the cause.'})
+        # The test changed or went away after its bundle was published: the bundle
+        # is not registered, so nothing reads it. A failure here leaves the
+        # publication for recover_publications.
+        if published and not db.results_storage_migrations.find_one({'_id':key},{'_id':1}):
+            try:
+                if remove_published(db,a.main_url,a.main_root.resolve(),rid):db[PUBLICATIONS].delete_one({'_id':rid})
+            except Exception:
+                pass
+        raise
     finally:
         if service:service.close()
 

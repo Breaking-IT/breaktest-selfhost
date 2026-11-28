@@ -2,7 +2,7 @@ name: breaktest
 
 services:
   traefik:
-    image: traefik:v3.7.18
+    image: traefik:v3.8.0
     restart: unless-stopped
     command:
       - --api.dashboard=false
@@ -19,6 +19,8 @@ services:
       - --providers.docker.allowemptyservices=true
       - --global.checknewversion=false
       - --global.sendanonymoususage=false
+      # Drop request headers whose name only aliases another (X_Auth_User for X-Auth-User).
+      - --global.aliasheadersstrategy=delete
       - --log.level=${LOG_LEVEL:-INFO}
       - --accesslog=true
       - --ping=true
@@ -99,6 +101,8 @@ services:
       - BREAKTEST_DB_INGEST_URL=${BREAKTEST_DB_INGEST_URL:-http://breaktest-db:8099}
       - BREAKTEST_DB_ADMIN_TOKEN=${BREAKTEST_DB_ADMIN_TOKEN:-}
       - BREAKTEST_DB_ENABLED=${BREAKTEST_DB_ENABLED:-false}
+      # false on new installations: no TimescaleDB, pg-proxy or local Grafana.
+      - TIMESCALEDB_ENABLED=${TIMESCALEDB_ENABLED:-true}
       - HOST_METRICS_RETENTION_DAYS=${HOST_METRICS_RETENTION_DAYS:-0}
       - BREAKTEST_DB_BUNDLE_ROOT=/breaktest-results
       - BREAKTEST_DB_RESTORE_ROOT=/breaktest-restore
@@ -112,10 +116,13 @@ services:
     depends_on:
       mongodb:
         condition: service_healthy
+      # Only present with the timescaledb profile (TIMESCALEDB_ENABLED=true).
       timescaledb:
         condition: service_healthy
+        required: false
       pg-proxy:
         condition: service_started
+        required: false
       traefik:
         condition: service_started
     healthcheck:
@@ -152,7 +159,7 @@ services:
 
   mongodb:
     # Legacy upgrade.sh continues executing old code after git pull. Keep its
-    # fallback safe; updated scripts select/persist 9.0.4 after FCV preparation.
+    # fallback safe; updated scripts select/persist 9.0.8 after FCV preparation.
     image: mongo:${MONGODB_VERSION:-8.3.9}
     restart: unless-stopped
     command: ["mongod", "--logpath", "/var/log/mongodb/mongodb.log"]
@@ -181,12 +188,15 @@ services:
 
   timescaledb:
     image: timescale/timescaledb:2.30.2-pg18
+    # Existing installations only; start.sh/upgrade.sh enable this profile when
+    # TIMESCALEDB_ENABLED=true.
+    profiles: [timescaledb]
     restart: unless-stopped
     shm_size: ${POSTGRES_SHM_SIZE:-256mb}
     environment:
       - TZ=${TZ:-UTC}
-      - POSTGRES_USER=${POSTGRES_USER}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_USER=${POSTGRES_USER:-}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-}
       - TIMESCALEDB_TELEMETRY=off
     volumes:
       - ${POSTGRES_DATA_PATH:-timescaledb_data}:/var/lib/postgresql
@@ -236,6 +246,7 @@ services:
       - no-new-privileges:true
 
   pg-proxy:
+    profiles: [timescaledb]
     # Forward SIGTERM to the proxy as a normal process (Linux treats PID 1 specially).
     init: true
     image: ${BREAKTEST_IMAGE_REGISTRY:-breakingit}/breaktest-pg-proxy:${BREAKTEST_PG_PROXY_VERSION:-${BREAKTEST_VERSION:?BREAKTEST_VERSION is not set - run via start.sh or pass --env-file version.env}}
@@ -439,6 +450,48 @@ services:
       - traefik.http.routers.breaktest-db-ingest.tls=${TRAEFIK_TLS:-false}
       - traefik.http.routers.breaktest-db-ingest.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-letsencrypt}
       - traefik.http.services.breaktest-db-ingest.loadbalancer.server.port=8099
+      # Synthetic monitoring writes (smdb credentials) go straight to the store.
+      # Above pg-proxy (150), which forwarded the same requests unchanged.
+      - traefik.http.routers.breaktest-db-monitoring.rule=(Path(`/ingest/batch`) || PathPrefix(`/upsert/`)) && HeaderRegexp(`Authorization`, `^Bearer smdb\.`) && Method(`POST`)
+      - traefik.http.routers.breaktest-db-monitoring.entrypoints=${TRAEFIK_ENTRYPOINTS:-web}
+      - traefik.http.routers.breaktest-db-monitoring.priority=160
+      - traefik.http.routers.breaktest-db-monitoring.service=breaktest-db-ingest
+      - traefik.http.routers.breaktest-db-monitoring.tls=${TRAEFIK_TLS:-false}
+      - traefik.http.routers.breaktest-db-monitoring.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-letsencrypt}
+    security_opt:
+      - no-new-privileges:true
+
+  # Copies TimescaleDB results and Synthetic Monitoring to BreakTest DB in the
+  # background and switches each customer over (migration/auto.py). It only reads
+  # TimescaleDB, resumes after a restart, and runs only while TimescaleDB does.
+  results-migration:
+    profiles: [timescaledb]
+    image: ${BREAKTEST_IMAGE_REGISTRY:-breakingit}/breaktest-db:${BREAKTEST_DB_VERSION:-${BREAKTEST_VERSION:?BREAKTEST_VERSION is required}}
+    user: '1000:1000'
+    entrypoint: [python3, -u, /migration/auto.py]
+    env_file:
+      - config.env
+    environment:
+      BREAKTEST_DB_URL: http://breaktest-db:8099
+      BREAKTEST_DB_ADMIN_TOKEN: ${BREAKTEST_DB_ADMIN_TOKEN:-}
+      BREAKTEST_VERSION: ${BREAKTEST_VERSION}
+      MIGRATION_WORK_ROOT: /data/.results-migration
+      PYTHONDONTWRITEBYTECODE: '1'
+    volumes:
+      - ./migration:/migration:ro
+      - ${BREAKTEST_DB_DATA_PATH:-breaktest_results}:/data
+    networks: [breaktest-network]
+    stop_grace_period: 40s
+    restart: unless-stopped
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+      breaktest-db:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
     security_opt:
       - no-new-privileges:true
 
