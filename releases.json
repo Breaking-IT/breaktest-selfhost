@@ -2,6 +2,14 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "26.11.8",
+      "date": "2026-11-29",
+      "source_commit": "c08a250bed04c91d46a56e36ae48fb7fa9f6acc0",
+      "previous_version": "26.11.7",
+      "previous_source_commit": "ce9eeca68888a6701cf21e270756a7c40199455a",
+      "notes": "### Retiring TimescaleDB\n\n- Accepting the `./start.sh` offer to stop running TimescaleDB, pg-proxy and Grafana no longer fails with `service \"results-migration\" depends on undefined service \"breaktest-db\"`.\n- If 26.11.7 showed that error, `config.env` already contains `TIMESCALEDB_ENABLED=false`, but TimescaleDB, pg-proxy and Grafana may still be running, and `./start.sh` does not offer the switch again. After upgrading, remove them from the bundle directory, then run `./start.sh`. Use your project name if `BREAKTEST_COMPOSE_PROJECT_NAME` sets one. The data volumes are kept:\n\n  ```bash\n  docker compose --env-file version.env --env-file config.env -f docker-compose.yaml -p breaktest --profile breaktest-db --profile timescaledb --profile grafana rm -s -f timescaledb pg-proxy results-migration grafana\n  ```\n\n- Once TimescaleDB is turned off, the Customers page no longer shows the **Copy to BreakTest DB** panel.\n\n### Backups\n\n- With `TIMESCALEDB_ENABLED=false`, `full_backup.sh` backs up `config.env`, MongoDB and BreakTest DB only. A Grafana volume left on disk from before the switch is no longer included."
+    },
+    {
       "version": "26.11.7",
       "date": "2026-11-28",
       "source_commit": "ce9eeca68888a6701cf21e270756a7c40199455a",

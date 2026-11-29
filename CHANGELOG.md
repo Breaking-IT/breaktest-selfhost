@@ -2,6 +2,23 @@
 
 Historical releases before this release history was introduced may not have notes.
 
+## 26.11.8 — 2026-11-29
+
+### Retiring TimescaleDB
+
+- Accepting the `./start.sh` offer to stop running TimescaleDB, pg-proxy and Grafana no longer fails with `service "results-migration" depends on undefined service "breaktest-db"`.
+- If 26.11.7 showed that error, `config.env` already contains `TIMESCALEDB_ENABLED=false`, but TimescaleDB, pg-proxy and Grafana may still be running, and `./start.sh` does not offer the switch again. After upgrading, remove them from the bundle directory, then run `./start.sh`. Use your project name if `BREAKTEST_COMPOSE_PROJECT_NAME` sets one. The data volumes are kept:
+
+  ```bash
+  docker compose --env-file version.env --env-file config.env -f docker-compose.yaml -p breaktest --profile breaktest-db --profile timescaledb --profile grafana rm -s -f timescaledb pg-proxy results-migration grafana
+  ```
+
+- Once TimescaleDB is turned off, the Customers page no longer shows the **Copy to BreakTest DB** panel.
+
+### Backups
+
+- With `TIMESCALEDB_ENABLED=false`, `full_backup.sh` backs up `config.env`, MongoDB and BreakTest DB only. A Grafana volume left on disk from before the switch is no longer included.
+
 ## 26.11.7 — 2026-11-28
 
 ### Results storage and JMeter

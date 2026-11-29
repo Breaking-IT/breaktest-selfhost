@@ -261,8 +261,10 @@ should run in a durable shell or service session: interrupting the command
 aborts the backup and terminates only the database dump sessions owned by that
 run. `MAX_PARALLEL` controls concurrent PostgreSQL dumps, while
 `BACKUP_DISK_HEADROOM_GB` adds free-space headroom to the preflight check.
-The backup contains the BreakTest DB results volume
-(`breaktest_db_data.tar`). Restore those results with
+The backup contains `config.env`, MongoDB and the BreakTest DB results volume
+(`breaktest_db_data.tar`), plus the TimescaleDB databases and Grafana while
+TimescaleDB is enabled. With `TIMESCALEDB_ENABLED=false` they are skipped, even
+when their data is still on disk. Restore the BreakTest DB results with
 `./restore_breaktest_db.sh backups/full_backup_<timestamp>.tar`, together with
 MongoDB from the same archive; existing results are never overwritten.
 

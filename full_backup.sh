@@ -78,7 +78,9 @@ resolve_compose_container() {
 }
 
 # Installations without TimescaleDB (TIMESCALEDB_ENABLED=false, the default for
-# new installations) have no PostgreSQL data to dump. Anywhere else TimescaleDB
+# new installations) have no PostgreSQL data to dump, and no Grafana: it only
+# runs with TimescaleDB, and a volume left from before is not backed up. Their
+# backup is config.env, MongoDB and BreakTest DB. Anywhere else TimescaleDB
 # may hold results that exist nowhere else, so a stopped TimescaleDB fails the
 # backup instead of publishing an archive without them.
 POSTGRES_BACKUP=1
@@ -236,7 +238,7 @@ chmod 700 "$BACKUP_DIR"
 
 log "Starting full backup: $TIMESTAMP"
 if (( POSTGRES_BACKUP == 0 )); then
-    log "Skipping PostgreSQL/TimescaleDB backup: $POSTGRES_SKIP_REASON"
+    log "Skipping PostgreSQL/TimescaleDB and Grafana backup: $POSTGRES_SKIP_REASON"
 fi
 
 validate_postgres_tools() {
@@ -706,7 +708,9 @@ if (( POSTGRES_BACKUP == 1 )); then
 fi
 preflight_disk_space
 
-backup_grafana "${COMPOSE_PROJECT_NAME}_grafana_data"
+if (( POSTGRES_BACKUP == 1 )); then
+    backup_grafana "${COMPOSE_PROJECT_NAME}_grafana_data"
+fi
 backup_mongodb
 backup_breaktest_db "$BREAKTEST_DB_VOLUME"
 

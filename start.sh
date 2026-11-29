@@ -433,7 +433,7 @@ offer_timescaledb_retirement() {
   export TIMESCALEDB_ENABLED
   bt_configure_timescaledb config.env
   bt_configure_grafana_profile config.env
-  $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}" --profile timescaledb --profile grafana rm -s -f \
+  $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}" --profile breaktest-db --profile timescaledb --profile grafana rm -s -f \
     timescaledb pg-proxy results-migration grafana
   $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}" "${UP_ARGS[@]}"
   wait_for_required_services
