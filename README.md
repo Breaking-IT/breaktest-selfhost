@@ -178,7 +178,11 @@ TimescaleDB is only read. The copy resumes after a restart. The disk reserve is
 the reserve free, and stops (to retry later) as soon as free space falls below
 the reserve, so live tests keep room. A test that changed while it was copied is
 retried within minutes; a test refused for a reason in its data is retried by
-the next release and keeps reading TimescaleDB. After a pass the service checks hourly for tests
+the next release and keeps reading TimescaleDB. One such refusal is repaired by
+the backend, hourly while TimescaleDB runs: a test whose raw samples outnumber
+its summary, because finalizations before 26.11 left out the samples of its
+first second. The backend summarizes it again from its samples, keeping its log
+summary and SLO verdict, and the copy's next pass takes it. After a pass the service checks hourly for tests
 that were still running. SuperAdmins see the progress, and any test that was not
 copied with the reason, on the Customers page. A customer shows *Needs
 attention* while a finished test cannot be copied (its results are only in
@@ -588,33 +592,6 @@ daily check. Only public release metadata is fetched; no installation or custome
 data is sent. The source checkout reports its latest Git release tag through
 `start.sh`; if no stable installed version is available, the first observed
 release becomes a baseline and only subsequent releases produce notifications.
-
-Immediately before recreating containers, the upgrade checks the running
-installation for load generators reporting running, starting, paused, or stopping
-work, or nonempty active run IDs. Stale/disconnected active reports are flagged
-as uncertain. Unfinished tests started within the last two hours (with or without metrics)
-also warn, including when an agent restart has lost its active run IDs. Older unfinished
-test records alone do not trigger the guard. This is a conservative warning,
-not a maintenance lock or a cleanup of historical records.
-If activity or uncertainty is found, it lists up to 20 records and asks
-`Continue with upgrade? [yes/stop] (default: stop):`. Enter `yes` to proceed and
-interrupt the tests, or `stop` to cancel the upgrade without restarting containers.
-An empty answer or end-of-input also cancels. If test state cannot be checked,
-the script reports that uncertainty and requires the same explicit confirmation.
-For unattended upgrades, explicitly opt in to interrupting tests (or continuing
-when their state cannot be checked):
-
-```bash
-BT_UPGRADE_ASSUME_YES=1 ./upgrade.sh
-```
-
-The check and warning still run. Only the exact value `1` bypasses the
-interruption prompt; unset or other values retain the safe default. This
-variable applies to both upgrade scripts and does not answer the source
-checkout's separate git-pull prompt.
-
-Builds/image pulls and bundle updates already completed are not rolled back.
-The source checkout's `upgrade.sh` uses the same check before stopping services.
 
 Pull and restart at the currently pinned version without updating the bundle:
 

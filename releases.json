@@ -2,6 +2,14 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "26.11.9",
+      "date": "2026-11-30",
+      "source_commit": "bc4ca5de4adceba0acc3e4ea50a9718770ac5cdf",
+      "previous_version": "26.11.8",
+      "previous_source_commit": "c08a250bed04c91d46a56e36ae48fb7fa9f6acc0",
+      "notes": "### Upgrading\n\n- Finish active tests before running `./upgrade.sh` if you need them to complete. Both upgrade launchers now proceed without checking for running tests or asking whether to interrupt them.\n\n### Test results\n\n- Summaries load faster for long endurance tests copied to BreakTest DB. Different historical runs can now open concurrently when memory allows.\n- The Error Rate and Aggregated Requests charts load faster when comparing two runs. Dense error results are retried in smaller time windows.\n- While TimescaleDB is running, BreakTest automatically repairs older tests whose summaries missed the first partial second of requests. If the Customers page shows `Retained raw count exceeds finalized summary`, leave TimescaleDB running through the hourly repair and the next copy pass. The repair preserves the original log summary and SLO verdict.\n\n### AWS load generators\n\n- The EC2 instance picker now includes `t9g.micro`, `t9g.small`, and `t9g.medium` in regions where AWS offers them. The minimum memory for supported AWS instance families is now 1 GiB."
+    },
+    {
       "version": "26.11.8",
       "date": "2026-11-29",
       "source_commit": "c08a250bed04c91d46a56e36ae48fb7fa9f6acc0",
