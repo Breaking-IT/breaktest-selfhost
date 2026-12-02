@@ -2,6 +2,21 @@
 
 Historical releases before this release history was introduced may not have notes.
 
+## 26.12.0 — 2026-12-02
+
+### Synthetic monitoring
+
+- Update load generators to this release to pick up the JMeter fix for BreakTest DB. Periodic batches of request, transaction, and error samples could previously receive a 404 and leave completed runs with incomplete results.
+- Trend shows one preview per flow. Opening a flow from Trend or Overview takes you to the same charts, with the selected trend period carried over. Four-hour charts now show samples across the full 30-day view.
+- Zooming into historical data shows labeled hourly summaries when the raw samples have expired and summaries are available. Isolated measurements appear as dots. Double-click the plot to restore the previous period and aggregation, or press Escape to close an error dialog.
+
+### Test results and system monitoring
+
+- BreakTest DB opens published results independently for each run, so a slow run can load while other runs are queried and live samples arrive. Test Summary request charts can use retained one-second aggregates when raw detail is unavailable.
+- Failed response bodies preserve their line breaks and support horizontal scrolling for long lines.
+- Shift-click a system monitoring series to toggle it individually. The dashboard and fullscreen chart share your selection.
+- Backend logs identify the command for rejected generator messages and the operation for failed host-metrics storage requests.
+
 ## 26.11.9 — 2026-11-30
 
 ### Upgrading
