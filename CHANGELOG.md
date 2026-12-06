@@ -2,6 +2,25 @@
 
 Historical releases before this release history was introduced may not have notes.
 
+## 26.12.1 — 2026-12-06
+
+### Upgrade notes
+
+- Before upgrading an installation with existing API tokens, verify that the backend has its valid `CREDENTIAL_ENCRYPTION_KEY` and retain the key with your pre-upgrade backup. Startup migration 20 converts plaintext tokens to hashes and keeps an encrypted copy for provisioning cloud generators. Existing tokens continue to work after conversion. If the key is missing or invalid, restore it and restart the backend to resume the upgrade.
+- If you roll back to 26.12.0, restore the pre-upgrade database or recreate converted API tokens and update their consumers. The older backend requires the plaintext token field.
+- Update load generators before assigning native BreakTest projects to them. The generator image includes the native BreakTest 0.1.1 runtime and Chromium. Migration 19 relabels existing JMeter-fork files, scenarios and run history as `breaktest-jmeter`. Native BreakTest uses `breaktest`.
+
+### Native BreakTest scenarios
+
+- Import selected HTTP and Playwright tests from a packed project as Enterprise scenarios. Import profiles and thresholds as linked profiles and SLOs. Reimporting an unchanged workload preserves local edits.
+- Preview a workload schedule, split or shuffle CSV data, and distribute arrival rates and virtual users across generators by weight. Edits to linked profiles and scenario DNS overrides apply on the next run.
+- Failed response body capture defaults to enabled when a scenario has no saved preference. You can turn it off in Advanced Settings.
+
+### Monitoring and results
+
+- Concurrent dashboard viewers can refresh realtime charts while a BreakTest DB reader is briefly busy. The backend retries refused reads and reports persistent capacity pressure as HTTP 429.
+- System Monitoring pauses polling when the tab loses focus and resumes when you return.
+
 ## 26.12.0 — 2026-12-02
 
 ### Synthetic monitoring
