@@ -648,6 +648,9 @@ The check never installs updates automatically.
 The release pipeline publishes `breakingit/breaktest-db` for Linux amd64 and
 arm64 alongside the other images. `version.env` pins `BREAKTEST_DB_VERSION`;
 the standard global `BREAKTEST_VERSION` override also applies to this image.
+The `results-migration` service of an installation with TimescaleDB uses
+`breakingit/breaktest-db-migration` at the same version; an installation that
+loads images by hand needs it only while TimescaleDB is enabled.
 Use a bundle released with BreakTest DB support; older releases do not have this image.
 
 BreakTest DB is required on every self-host installation. `./start.sh` and

@@ -469,7 +469,9 @@ services:
   # TimescaleDB, resumes after a restart, and runs only while TimescaleDB does.
   results-migration:
     profiles: [timescaledb]
-    image: ${BREAKTEST_IMAGE_REGISTRY:-breakingit}/breaktest-db:${BREAKTEST_DB_VERSION:-${BREAKTEST_VERSION:?BREAKTEST_VERSION is required}}
+    # Releases up to 26.12.1 published no migration image; config-helpers.sh
+    # selects breaktest-db for a rollback to one of them.
+    image: ${BREAKTEST_IMAGE_REGISTRY:-breakingit}/${BREAKTEST_DB_MIGRATION_REPOSITORY:-breaktest-db-migration}:${BREAKTEST_DB_VERSION:-${BREAKTEST_VERSION:?BREAKTEST_VERSION is required}}
     user: '1000:1000'
     entrypoint: [python3, -u, /migration/auto.py]
     env_file:

@@ -29,8 +29,7 @@ import traceback
 from pathlib import Path
 from types import SimpleNamespace
 
-MONITORING_TOOLS = os.environ.get('BREAKTEST_MONITORING_TOOLS', '/usr/lib/breaktest/monitoring')
-sys.path.insert(0, MONITORING_TOOLS)
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'monitoring'))
 os.environ.setdefault('MIGRATION_STAGING', 'process')
 os.environ.setdefault('BREAKTEST_DB_BINARY', '/usr/local/bin/breaktest-db')
 

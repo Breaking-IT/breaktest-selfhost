@@ -182,8 +182,10 @@ completed work attempts after verification. The copy operation leaves the source
 under `breaktest-db/migration` delegates here. `bundles.py` and `hardware.py` were
 extracted from the final Python backend. They are standalone migration helpers,
 not runtime imports from that backend. `wire-schema.json` mirrors the storage wire
-schema; a packaging test prevents drift. The whole directory ships through the
-existing self-host release bundle sync.
+schema; a packaging test prevents drift. `monitoring/` holds the catalog, rollup
+and schema code the monitoring copy writes with; BreakTest DB implements the same
+dataset in Rust, and a packaging test keeps the two schemas identical. The whole
+directory ships through the existing self-host release bundle sync.
 
 When `BREAKTEST_DB_DATA_PATH` is set, migration uses that running bind mount through
 `--volumes-from`, exactly as it does for a named volume. Recreate both backend and
@@ -248,4 +250,4 @@ only complete UTC days and verifies the retained hourly sample count before
 removing detail. Execution records and hourly data are retained. Expiring an error also releases its screenshot once no remaining error or execution references the image.
 A sealed segment may contain multiple native files after the 128 MiB rollover.
 
-A full native backup captures the catalog and the exact immutable segments it references. `full_backup.sh` writes that archive with the Python in the installed BreakTest DB image, so it needs no registry access. Set `BREAKTEST_DB_BACKUP_IMAGE` to use another image that provides `python3`.
+A full native backup captures the catalog and the exact immutable segments it references. `full_backup.sh` writes that archive with `breaktest-db backup` from the installed BreakTest DB image, so it needs no registry access. Set `BREAKTEST_DB_BACKUP_IMAGE` to use another BreakTest DB image. A store image from before that command, which still ships Python, is backed up as before.

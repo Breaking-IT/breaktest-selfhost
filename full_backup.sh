@@ -273,8 +273,8 @@ backup_grafana() {
     [[ -s $output_file ]] || die 'Grafana backup is empty'
 }
 
-# The archive is written with Python. The BreakTest DB image on this host ships it,
-# so an installation without registry access needs no further image.
+# The archive is written by the BreakTest DB image on this host, so an
+# installation without registry access needs no further image.
 breaktest_db_backup_image() {
     local container image
     if [[ -n ${BREAKTEST_DB_BACKUP_IMAGE:-} ]]; then
@@ -294,7 +294,7 @@ breaktest_db_backup_image() {
 # Sealed BreakTest DB bundles are immutable; a live run is copied from its last
 # checkpoint files and reopens with the store's normal restart recovery.
 backup_breaktest_db() {
-    local volume_name=$1
+    local volume_name=$1 image
     local output_file="$BACKUP_DIR/breaktest_db_data.tar"
 
     if [[ -z ${BREAKTEST_DB_DATA_PATH:-} ]] && ! docker volume inspect "$volume_name" >/dev/null 2>&1; then
@@ -305,8 +305,17 @@ backup_breaktest_db() {
     fi
     log 'Backing up BreakTest DB results'
     # Bundles are already zstd-compressed; do not compress them again.
+    image=$(breaktest_db_backup_image)
+    if docker run --rm --log-driver=none --entrypoint breaktest-db "$image" --help 2>/dev/null | grep -q 'backup ROOT'; then
+        docker run --rm --log-driver=none -v "$volume_name":/source:ro --entrypoint breaktest-db \
+            "$image" backup /source >"$output_file" || die 'BreakTest DB backup failed'
+        [[ -s $output_file ]] || die 'BreakTest DB backup is empty'
+        return 0
+    fi
+    # A store image from before the backup command, or the public Python image
+    # used when no store container exists, writes the same archive with Python.
     docker run --rm -i --log-driver=none -v "$volume_name":/source:ro --entrypoint python3 \
-        "$(breaktest_db_backup_image)" - >"$output_file" <<'PYBACKUP' || die 'BreakTest DB backup failed'
+        "$image" - >"$output_file" <<'PYBACKUP' || die 'BreakTest DB backup failed'
 import fcntl, io, json, sys, tarfile
 from pathlib import Path
 root = Path('/source')

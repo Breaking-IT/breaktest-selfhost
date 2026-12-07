@@ -2,6 +2,28 @@
 
 Historical releases before this release history was introduced may not have notes.
 
+## 26.12.2 — 2026-12-07
+
+### Upgrade notes
+
+- Upgrade the backend and BreakTest DB before the load generators. Updated generators include the native BreakTest 0.1.2 runtime and advertise flow monitoring. A native BreakTest synthetic monitor can run only on such a generator.
+- Customer migration 51 adds the `custom_metrics_sm` table to each customer's TimescaleDB database. If TimescaleDB is disabled and a customer still has a TimescaleDB configuration, migrations 50 and 51 wait until TimescaleDB is enabled again.
+- Installations with TimescaleDB enabled use the new `breakingit/breaktest-db-migration` image for the `results-migration` service. If you load images by hand, load it at the same version while TimescaleDB is enabled.
+- Platform migration 21 removes the encrypted copies that migration 20 kept for API tokens without the `loadgenerator:control` scope. Those tokens keep working.
+- BreakTest DB volumes remain compatible with 26.12.1 in both directions. After a rollback to 26.12.1, custom browser metrics recorded by this release are not shown.
+
+### Native BreakTest projects
+
+- Upload a single-file TypeScript project exported from BreakTest Studio under **Files**. Use **Edit file** or **Edit TypeScript** in the scenario editors to change it. Each save creates a new file version and offers to update the scenarios that use it.
+- For a project that declares flows but no tests, select a flow and configure its workload in the scenario helper. The workload stays valid when a later version of the project adds named tests.
+- Synthetic monitors can run a flow from a BreakTest project once per scheduled check. Their results use the project's flow name and sampler name rewrite rules.
+
+### Monitoring and results
+
+- Native BreakTest monitors store custom browser metrics separately from HTTP requests. The monitor detail page charts timings and scores at the selected interval and lists sample counts, minimum, mean and maximum. Hourly views show means only. Samples recorded by earlier versions are recognized and kept out of request statistics.
+- BreakTest DB serves synthetic monitoring without Python. The image is about half the size and uses less memory. `full_backup.sh` writes the BreakTest DB archive with the new `breaktest-db backup` command.
+- Cloud generator provisioning can use the caller's own API token, selected by ID. Plaintext API tokens restored from an older backup are converted at startup.
+
 ## 26.12.1 — 2026-12-06
 
 ### Upgrade notes

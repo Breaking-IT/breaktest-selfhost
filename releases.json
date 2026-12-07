@@ -2,6 +2,14 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "26.12.2",
+      "date": "2026-12-07",
+      "source_commit": "dbbc6963321ecf90b16f46a51c4413c747ac02e3",
+      "previous_version": "26.12.1",
+      "previous_source_commit": "e1e6cc0a59d030317a6f05efbcd5510575c0965e",
+      "notes": "### Upgrade notes\n\n- Upgrade the backend and BreakTest DB before the load generators. Updated generators include the native BreakTest 0.1.2 runtime and advertise flow monitoring. A native BreakTest synthetic monitor can run only on such a generator.\n- Customer migration 51 adds the `custom_metrics_sm` table to each customer's TimescaleDB database. If TimescaleDB is disabled and a customer still has a TimescaleDB configuration, migrations 50 and 51 wait until TimescaleDB is enabled again.\n- Installations with TimescaleDB enabled use the new `breakingit/breaktest-db-migration` image for the `results-migration` service. If you load images by hand, load it at the same version while TimescaleDB is enabled.\n- Platform migration 21 removes the encrypted copies that migration 20 kept for API tokens without the `loadgenerator:control` scope. Those tokens keep working.\n- BreakTest DB volumes remain compatible with 26.12.1 in both directions. After a rollback to 26.12.1, custom browser metrics recorded by this release are not shown.\n\n### Native BreakTest projects\n\n- Upload a single-file TypeScript project exported from BreakTest Studio under **Files**. Use **Edit file** or **Edit TypeScript** in the scenario editors to change it. Each save creates a new file version and offers to update the scenarios that use it.\n- For a project that declares flows but no tests, select a flow and configure its workload in the scenario helper. The workload stays valid when a later version of the project adds named tests.\n- Synthetic monitors can run a flow from a BreakTest project once per scheduled check. Their results use the project's flow name and sampler name rewrite rules.\n\n### Monitoring and results\n\n- Native BreakTest monitors store custom browser metrics separately from HTTP requests. The monitor detail page charts timings and scores at the selected interval and lists sample counts, minimum, mean and maximum. Hourly views show means only. Samples recorded by earlier versions are recognized and kept out of request statistics.\n- BreakTest DB serves synthetic monitoring without Python. The image is about half the size and uses less memory. `full_backup.sh` writes the BreakTest DB archive with the new `breaktest-db backup` command.\n- Cloud generator provisioning can use the caller's own API token, selected by ID. Plaintext API tokens restored from an older backup are converted at startup."
+    },
+    {
       "version": "26.12.1",
       "date": "2026-12-06",
       "source_commit": "e1e6cc0a59d030317a6f05efbcd5510575c0965e",

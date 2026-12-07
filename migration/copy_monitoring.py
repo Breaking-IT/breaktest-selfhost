@@ -13,25 +13,24 @@ import tempfile
 from itertools import batched, groupby
 
 
-# The running service image supplies the exact native codec, rollup definitions and schemas.
+# The running service image supplies the exact native codec; the catalog,
+# rollup definitions and schemas of the copy are in monitoring/ beside this file.
 @contextmanager
 def storage_tools(container, work):
+    library = str(Path(__file__).resolve().parent / "monitoring")
     with tempfile.TemporaryDirectory(dir=work) as directory:
-        target = Path(directory)
-        for src, dest in [
-            ("/usr/local/bin/breaktest-db", target / "breaktest-db"),
-            ("/usr/lib/breaktest/monitoring", target / "monitoring"),
-        ]:
-            subprocess.run(
-                ["docker", "cp", container + ":" + src, str(dest)], check=True
-            )
+        binary = Path(directory) / "breaktest-db"
+        subprocess.run(
+            ["docker", "cp", container + ":/usr/local/bin/breaktest-db", str(binary)],
+            check=True,
+        )
         old = os.environ.get("BREAKTEST_DB_BINARY")
-        os.environ["BREAKTEST_DB_BINARY"] = str(target / "breaktest-db")
-        sys.path.insert(0, str(target / "monitoring"))
+        os.environ["BREAKTEST_DB_BINARY"] = str(binary)
+        sys.path.insert(0, library)
         try:
             yield
         finally:
-            sys.path.remove(str(target / "monitoring"))
+            sys.path.remove(library)
             if old is None:
                 os.environ.pop("BREAKTEST_DB_BINARY", None)
             else:

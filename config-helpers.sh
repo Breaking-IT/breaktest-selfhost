@@ -763,6 +763,25 @@ bt_apply_image_version_overrides() {
     export BREAKTEST_LOADGENERATOR_VERSION="$version"
     export BREAKTEST_DB_VERSION="$version"
   fi
+  export BREAKTEST_DB_MIGRATION_REPOSITORY
+  BREAKTEST_DB_MIGRATION_REPOSITORY=$(bt_db_migration_repository "$BREAKTEST_DB_VERSION")
+}
+
+# Releases up to 26.12.1 shipped the results copier's runtime in the
+# breaktest-db image itself; later releases publish breaktest-db-migration.
+# A rollback to such a release must keep using the image it published. Only
+# release versions are matched: candidates (26.12.0-rc.N) and other tags are
+# built from the current source and publish the migration image.
+bt_db_migration_repository() {
+  local version="${1:-}" year month patch
+  if [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+    year=$((10#${BASH_REMATCH[1]})) month=$((10#${BASH_REMATCH[2]})) patch=$((10#${BASH_REMATCH[3]}))
+    if (( year < 26 || (year == 26 && (month < 12 || (month == 12 && patch <= 1))) )); then
+      printf 'breaktest-db'
+      return 0
+    fi
+  fi
+  printf 'breaktest-db-migration'
 }
 
 # Only the load generator image is used to probe. The probe runs a shell
