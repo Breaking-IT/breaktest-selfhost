@@ -4,6 +4,18 @@ services:
   traefik:
     image: traefik:v3.8.0
     restart: unless-stopped
+    # Traefik's status-code filter applies to every path. Filter its common-format
+    # stdout instead so failed batches and successes on other paths stay visible.
+    # Monitoring agents post /ingest/batch; load generators /runs/<id>/ingest/batch.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        exec /entrypoint.sh "$$@" > >(awk '
+          /^[^ ]+ - [^ ]+ \[[^]]+\] "POST (\/runs\/[A-Za-z0-9_-]+)?\/ingest\/batch HTTP\/[^"]+" 2[0-9][0-9] / { next }
+          { print; fflush() }
+        ')
+      - --
     command:
       - --api.dashboard=false
       - --api.insecure=false

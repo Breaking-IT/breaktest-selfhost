@@ -2,6 +2,26 @@
 
 Historical releases before this release history was introduced may not have notes.
 
+## 26.12.3 — 2026-12-09
+
+### Upgrade notes
+
+- If you use BreakTest DB, upgrade the controller and BreakTest DB together. The internal protocol for reading monitoring data has changed. Existing BTC3 catalogs work in place.
+- Update load generators to capture HTTP exchanges for new native BreakTest monitor failures. Stored headers and bodies can contain sensitive data. Earlier failures retain only the details originally recorded.
+
+### Synthetic monitoring
+
+- Choose a script first when creating a monitor. New monitors start disabled. Use the play and stop controls in the scenario list to manage execution.
+- Overview and Trend show enabled flows by default and respect individual JMeter workflow settings. In Trend, select **Show disabled and historical flows** to see past activity. **Remove history** hides a disabled flow from Trend and keeps its data.
+- In Detail, **Delete data** permanently removes one workflow’s data for the displayed interval, including a chart zoom. Select whole hours when only hourly summaries remain. When deleting a scenario, choose whether to keep or permanently delete its monitoring history.
+- Inspect failed native HTTP requests and responses alongside screenshots. Turn off **Screenshots on Error** to prevent screenshot uploads. An upload failure no longer fails the monitor run.
+- Dashboards, Grafana panels and alerts read directly from BreakTest DB monitoring streams. Trend uses hourly summaries and retained samples for partial hours.
+
+### Other changes
+
+- The Profiles list uses more compact rows, and the settings form has more space. The TypeScript editor opens in a larger dialog.
+- Self-hosted Traefik logs omit successful monitoring and load-test batch uploads. Failed uploads remain visible.
+
 ## 26.12.2 — 2026-12-07
 
 ### Upgrade notes

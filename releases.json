@@ -2,6 +2,14 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "26.12.3",
+      "date": "2026-12-09",
+      "source_commit": "de7dbb3e743f565bea1e3b6f6c841c9c3d0d25b0",
+      "previous_version": "26.12.2",
+      "previous_source_commit": "dbbc6963321ecf90b16f46a51c4413c747ac02e3",
+      "notes": "### Upgrade notes\n\n- If you use BreakTest DB, upgrade the controller and BreakTest DB together. The internal protocol for reading monitoring data has changed. Existing BTC3 catalogs work in place.\n- Update load generators to capture HTTP exchanges for new native BreakTest monitor failures. Stored headers and bodies can contain sensitive data. Earlier failures retain only the details originally recorded.\n\n### Synthetic monitoring\n\n- Choose a script first when creating a monitor. New monitors start disabled. Use the play and stop controls in the scenario list to manage execution.\n- Overview and Trend show enabled flows by default and respect individual JMeter workflow settings. In Trend, select **Show disabled and historical flows** to see past activity. **Remove history** hides a disabled flow from Trend and keeps its data.\n- In Detail, **Delete data** permanently removes one workflow\u2019s data for the displayed interval, including a chart zoom. Select whole hours when only hourly summaries remain. When deleting a scenario, choose whether to keep or permanently delete its monitoring history.\n- Inspect failed native HTTP requests and responses alongside screenshots. Turn off **Screenshots on Error** to prevent screenshot uploads. An upload failure no longer fails the monitor run.\n- Dashboards, Grafana panels and alerts read directly from BreakTest DB monitoring streams. Trend uses hourly summaries and retained samples for partial hours.\n\n### Other changes\n\n- The Profiles list uses more compact rows, and the settings form has more space. The TypeScript editor opens in a larger dialog.\n- Self-hosted Traefik logs omit successful monitoring and load-test batch uploads. Failed uploads remain visible."
+    },
+    {
       "version": "26.12.2",
       "date": "2026-12-07",
       "source_commit": "dbbc6963321ecf90b16f46a51c4413c747ac02e3",

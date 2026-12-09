@@ -241,8 +241,7 @@ Each day's samples and error details have separate segments. Older hourly
 states are sealed into monthly files, retaining the original occupied hours.
 Screenshots are deduplicated by hash. The native trend query reads hourly
 streams for all requested scenarios and reads retained error details only for
-partial boundary hours. Other existing SQL dashboard and alert contracts use
-DataFusion for in-memory calculation over native columns.
+partial boundary hours. Dashboards and alerts use structured record and aggregate reads over the same segments. Existing BreakTest DB catalogs can be read in place. TimescaleDB installations use the verified monitoring copy described above. Upgrade the controller and storage service together because their internal read protocol changed.
 
 Data Management has separate Synthetic Monitoring raw and error retention
 periods. Zero keeps the corresponding detail indefinitely. Maintenance expires
