@@ -3,7 +3,6 @@ set -euo pipefail
 
 # shellcheck source=config-helpers.sh
 source "$(dirname "$0")/config-helpers.sh"
-source "$(dirname "$0")/mongodb-upgrade.sh"
 
 SHOW_LOGS=false
 RESTART_SERVICE=""
@@ -139,7 +138,7 @@ wait_for_required_services() {
   fi
   local deadline=$((SECONDS + timeout_seconds))
   local service container health all_ready
-  local services=(mongodb breaktest-db traefik backend frontend)
+  local services=(breaktest-db traefik backend frontend)
   if bt_timescaledb_enabled; then
     services+=(timescaledb pg-proxy)
   fi
@@ -234,9 +233,6 @@ ensure_config() {
   if grep -q '^JWT_SECRET_KEY=CHANGE_ME$' config.env; then
     set_env_value JWT_SECRET_KEY "$(random_hex 32)"
   fi
-  if grep -q '^MONGO_INITDB_ROOT_PASSWORD=CHANGE_ME$' config.env; then
-    set_env_value MONGO_INITDB_ROOT_PASSWORD "$(random_hex 24)"
-  fi
   if grep -q '^CREDENTIAL_ENCRYPTION_KEY=$' config.env; then
     set_env_value CREDENTIAL_ENCRYPTION_KEY "$(credential_key)"
   fi
@@ -320,6 +316,7 @@ prepare_postgres_data_path() {
 }
 
 ensure_config
+bt_require_embedded_store config.env
 if bt_timescaledb_enabled; then
   bt_validate_postgres_wal_settings
 fi
@@ -349,9 +346,6 @@ else
   COMPOSE_ARGS=(--env-file config.env "${COMPOSE_ARGS[@]}")
 fi
 
-# Select the staged target before pulling; the Compose fallback is for old launchers.
-export MONGODB_VERSION="${MONGODB_VERSION:-9.0.8}"
-
 bt_prepare_breaktest_db
 
 if [ "$PULL_IMAGES" = true ]; then
@@ -362,12 +356,6 @@ fi
 bt_prepare_loadgenerator
 if profile_contains "${COMPOSE_PROFILES:-}" "loadgenerator" && [ "${LOAD_GENERATOR_RUN_MODE:-container}" = "container" ]; then
   COMPOSE_ARGS+=(-f docker-compose.loadgenerator-container-mode.yaml)
-fi
-
-if [ -z "$RESTART_SERVICE" ] || [ "$RESTART_SERVICE" = mongodb ]; then
-  export MONGODB_VERSION="${MONGODB_VERSION:-9.0.8}"
-  bt_prepare_mongodb_upgrade "$PROJECT_NAME" $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}"
-  bt_set_env_value config.env MONGODB_VERSION "$MONGODB_VERSION"
 fi
 
 UP_ARGS=(up -d)
@@ -386,32 +374,18 @@ if [ -n "$RESTART_SERVICE" ]; then
 else
   wait_for_required_services
 fi
-if [ -z "$RESTART_SERVICE" ] || [ "$RESTART_SERVICE" = mongodb ]; then
-  # Verify the requested binaries and save recovery state in the data volume.
-  bt_finish_mongodb_upgrade "$PROJECT_NAME" $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}"
-fi
 
-# Once every result is in BreakTest DB, TimescaleDB, pg-proxy, Grafana and the
-# copy service are no longer needed. Asked once, and only in a terminal: the
-# answer is kept in config.env. Nothing is deleted.
+# Every result is in BreakTest DB: migrate-to-sqlite.sh moves an installation
+# only once its copy is done. TimescaleDB, pg-proxy and Grafana are then no
+# longer needed. Asked once, and only in a terminal: the answer is kept in
+# config.env. Nothing is deleted.
 offer_timescaledb_retirement() {
   bt_timescaledb_enabled || return 0
   [ -z "$RESTART_SERVICE" ] || return 0
   if bt_env_truthy TIMESCALEDB_RETIREMENT_DECLINED "${TIMESCALEDB_RETIREMENT_DECLINED:-false}"; then
     return 0
   fi
-  local mongodb state answer=""
-  mongodb=$($DOCKER_COMPOSE "${COMPOSE_ARGS[@]}" ps -q mongodb 2>/dev/null) || return 0
-  [ -n "$mongodb" ] || return 0
-  state=$(bt_results_copy_state "$mongodb") || return 0
-  case "$state" in
-    done) ;;
-    none|"") return 0 ;;
-    *)
-      echo "Copy to BreakTest DB: ${state}. TimescaleDB keeps running until every result is copied; see the Customers page."
-      return 0
-      ;;
-  esac
+  local answer=""
   if [ ! -t 0 ] || [ ! -t 1 ]; then
     echo "All results are copied to BreakTest DB. Run ./start.sh in a terminal to stop using TimescaleDB, pg-proxy and Grafana, or set TIMESCALEDB_ENABLED=false in config.env."
     return 0
@@ -434,7 +408,7 @@ offer_timescaledb_retirement() {
   bt_configure_timescaledb config.env
   bt_configure_grafana_profile config.env
   $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}" --profile breaktest-db --profile timescaledb --profile grafana rm -s -f \
-    timescaledb pg-proxy results-migration grafana
+    timescaledb pg-proxy grafana
   $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}" "${UP_ARGS[@]}"
   wait_for_required_services
   echo "BreakTest now runs without TimescaleDB, pg-proxy and Grafana (TIMESCALEDB_ENABLED=false in config.env)."

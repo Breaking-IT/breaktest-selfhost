@@ -2,7 +2,7 @@ name: breaktest
 
 services:
   traefik:
-    image: traefik:v3.8.0
+    image: traefik:v3.8.2
     restart: unless-stopped
     # Traefik's status-code filter applies to every path. Filter its common-format
     # stdout instead so failed batches and successes on other paths stay visible.
@@ -118,6 +118,8 @@ services:
       - HOST_METRICS_RETENTION_DAYS=${HOST_METRICS_RETENTION_DAYS:-0}
       - BREAKTEST_DB_BUNDLE_ROOT=/breaktest-results
       - BREAKTEST_DB_RESTORE_ROOT=/breaktest-restore
+      # Metadata and files: the embedded store in the backend_data volume.
+      - BREAKTEST_DATA_DIR=/data/backend
       - AI_ASSISTANT_ENABLED=${AI_ASSISTANT_ENABLED:-false}
       - HERMES_URL=${HERMES_URL:-http://ai-assistant:8080}
       - HERMES_API_KEY=${HERMES_API_KEY:-breaktest-internal}
@@ -125,9 +127,8 @@ services:
       - ${BACKUP_PATH:-./backups}:/backups
       - ${BREAKTEST_DB_DATA_PATH:-breaktest_results}:/breaktest-results:ro
       - ${BREAKTEST_DB_DATA_PATH:-breaktest_results}:/breaktest-restore
+      - backend_data:/data/backend
     depends_on:
-      mongodb:
-        condition: service_healthy
       # Only present with the timescaledb profile (TIMESCALEDB_ENABLED=true).
       timescaledb:
         condition: service_healthy
@@ -166,35 +167,6 @@ services:
       - traefik.http.routers.breaktest-websocket.service=breaktest-backend
       - traefik.http.routers.breaktest-websocket.tls=${TRAEFIK_TLS:-false}
       - traefik.http.routers.breaktest-websocket.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-letsencrypt}
-    security_opt:
-      - no-new-privileges:true
-
-  mongodb:
-    # Legacy upgrade.sh continues executing old code after git pull. Keep its
-    # fallback safe; updated scripts select/persist 9.0.8 after FCV preparation.
-    image: mongo:${MONGODB_VERSION:-8.3.9}
-    restart: unless-stopped
-    command: ["mongod", "--logpath", "/var/log/mongodb/mongodb.log"]
-    environment:
-      - TZ=${TZ:-UTC}
-      - MONGO_INITDB_ROOT_USERNAME=${MONGO_INITDB_ROOT_USERNAME}
-      - MONGO_INITDB_ROOT_PASSWORD=${MONGO_INITDB_ROOT_PASSWORD}
-    volumes:
-      - mongodb_data:/data/db
-      - mongodb_logs:/var/log/mongodb
-    healthcheck:
-      # An unauthenticated ping only proves that mongod is listening.  The
-      # official image can leave a partially initialized database behind when
-      # the host runs out of disk during first boot, so verify the credentials
-      # that the backend will actually use.
-      test: ["CMD-SHELL", "mongosh --quiet --host 127.0.0.1 --username \"$${MONGO_INITDB_ROOT_USERNAME}\" --password \"$${MONGO_INITDB_ROOT_PASSWORD}\" --authenticationDatabase admin --eval \"db.adminCommand({ping: 1}).ok\" | grep -q '^1$'"]
-      interval: 60s
-      start_interval: 5s
-      timeout: 5s
-      retries: 3
-      start_period: 30s
-    networks:
-      - breaktest-network
     security_opt:
       - no-new-privileges:true
 
@@ -476,42 +448,6 @@ services:
     security_opt:
       - no-new-privileges:true
 
-  # Copies TimescaleDB results and Synthetic Monitoring to BreakTest DB in the
-  # background and switches each customer over (migration/auto.py). It only reads
-  # TimescaleDB, resumes after a restart, and runs only while TimescaleDB does.
-  results-migration:
-    profiles: [timescaledb]
-    # Releases up to 26.12.1 published no migration image; config-helpers.sh
-    # selects breaktest-db for a rollback to one of them.
-    image: ${BREAKTEST_IMAGE_REGISTRY:-breakingit}/${BREAKTEST_DB_MIGRATION_REPOSITORY:-breaktest-db-migration}:${BREAKTEST_DB_VERSION:-${BREAKTEST_VERSION:?BREAKTEST_VERSION is required}}
-    user: '1000:1000'
-    entrypoint: [python3, -u, /migration/auto.py]
-    env_file:
-      - config.env
-    environment:
-      BREAKTEST_DB_URL: http://breaktest-db:8099
-      BREAKTEST_DB_ADMIN_TOKEN: ${BREAKTEST_DB_ADMIN_TOKEN:-}
-      BREAKTEST_VERSION: ${BREAKTEST_VERSION}
-      MIGRATION_WORK_ROOT: /data/.results-migration
-      PYTHONDONTWRITEBYTECODE: '1'
-    volumes:
-      - ./migration:/migration:ro
-      - ${BREAKTEST_DB_DATA_PATH:-breaktest_results}:/data
-    networks: [breaktest-network]
-    stop_grace_period: 40s
-    restart: unless-stopped
-    depends_on:
-      mongodb:
-        condition: service_healthy
-      timescaledb:
-        condition: service_healthy
-      breaktest-db:
-        condition: service_healthy
-      backend:
-        condition: service_healthy
-    security_opt:
-      - no-new-privileges:true
-
 networks:
   breaktest-network:
     driver: bridge
@@ -520,8 +456,9 @@ volumes:
   breaktest_results:
     # Explicit override supports installations using an externally managed results volume.
     name: ${BREAKTEST_DB_VOLUME_NAME:-${COMPOSE_PROJECT_NAME:-breaktest}_breaktest_results}
-  mongodb_data:
-  mongodb_logs:
+  # The embedded metadata and file store.
+  backend_data:
+    name: ${BACKEND_DATA_VOLUME_NAME:-${COMPOSE_PROJECT_NAME:-breaktest}_backend_data}
   timescaledb_data:
   traefik_acme:
   hermes_data:

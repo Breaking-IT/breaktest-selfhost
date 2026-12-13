@@ -22,6 +22,13 @@ POSTGRES_HOST=${POSTGRES_HOST:-timescaledb}
 POSTGRES_PORT=${POSTGRES_PORT:-5432}
 POSTGRES_CONTAINER=${POSTGRES_CONTAINER:-timescaledb}
 MONGO_CONTAINER=${MONGO_CONTAINER:-mongodb}
+BACKEND_CONTAINER=${BACKEND_CONTAINER:-backend}
+# With BREAKTEST_STORE=sqlite the backend's embedded store holds metadata and
+# files; MongoDB then only holds the copy from before the move, so it is not
+# backed up. An installation whose bundle is updated but which has not run
+# migrate-to-sqlite.sh yet still runs on MongoDB, and is backed up from it.
+SQLITE_STORE=0
+[[ ${BREAKTEST_STORE:-} != sqlite ]] || SQLITE_STORE=1
 MONITORING_DB_NAME=${MONITORING_DB_NAME:-breaktest_monitoring}
 # Keep all existing local backups when upgrading from a config.env that did
 # not have this setting. Fresh generated/sample configs set an explicit
@@ -111,7 +118,11 @@ if [[ -n ${BREAKTEST_COMPOSE_PROJECT_NAME:-} ]]; then
             die "Compose service $POSTGRES_CONTAINER is not running; TimescaleDB may hold results that are not in BreakTest DB yet. Start it, or set TIMESCALEDB_ENABLED=false once nothing uses it"
         fi
     fi
-    MONGO_CONTAINER=$(resolve_compose_container "$MONGO_CONTAINER")
+    if (( SQLITE_STORE == 1 )); then
+        BACKEND_CONTAINER=$(resolve_compose_container "$BACKEND_CONTAINER")
+    else
+        MONGO_CONTAINER=$(resolve_compose_container "$MONGO_CONTAINER")
+    fi
 else
     DOCKER_COMPOSE=()
     COMPOSE_ARGS=()
@@ -385,6 +396,22 @@ backup_mongodb() {
     [[ -s $output_file ]] || die 'MongoDB backup is empty'
 }
 
+# The running backend writes a consistent copy of its database and files and
+# streams it as a tar archive. Files are already compressed and encrypted.
+backup_backend_store() {
+    local output_file="$BACKUP_DIR/backend_store.tar"
+    local error_file="$BACKUP_DIR/.backend_store.stderr"
+
+    log 'Backing up the embedded metadata and file store'
+    docker exec "$BACKEND_CONTAINER" /breaktest-backend-api store backup - \
+        >"$output_file" 2>"$error_file" \
+        || { log_command_error backend_store 'store backup' "$error_file"; die 'embedded store backup failed'; }
+    rm -f "$error_file"
+    [[ -s $output_file ]] || die 'embedded store backup is empty'
+    tar -tf "$output_file" 2>/dev/null | grep -Eq '(^|/)breaktest\.sqlite$' \
+        || die 'embedded store backup holds no database'
+}
+
 backup_database() {
     local dbname=$1
     local dump_file="$BACKUP_DIR/${dbname}_backup.dump"
@@ -488,8 +515,12 @@ append_database_dump() {
 }
 
 get_dynamic_db_list() {
-    # One "dbname|customer name|customer id" line per customer database, read
-    # with mongosh in the MongoDB container (the backend image has no shell).
+    # One "dbname|customer name|customer id" line per customer database.
+    if (( SQLITE_STORE == 1 )); then
+        docker exec "$BACKEND_CONTAINER" /breaktest-backend-api store timescaledb-databases
+        return
+    fi
+    # Read with mongosh in the MongoDB container (the backend image has no shell).
     docker exec "$MONGO_CONTAINER" mongosh --quiet \
         --authenticationDatabase admin \
         --username "$MONGO_USER" \
@@ -690,7 +721,9 @@ run_retention() {
     done <<<"$sorted_candidates"
 }
 
-COMPOSE_PROJECT_NAME=${BREAKTEST_COMPOSE_PROJECT_NAME:-$(basename "$(pwd -P)")}
+# The project start.sh runs: the bundle sets BREAKTEST_COMPOSE_PROJECT_NAME,
+# a source checkout COMPOSE_PROJECT_NAME; both default to breaktest.
+COMPOSE_PROJECT_NAME=${BREAKTEST_COMPOSE_PROJECT_NAME:-${COMPOSE_PROJECT_NAME:-breaktest}}
 BREAKTEST_DB_VOLUME="${BREAKTEST_DB_VOLUME_NAME:-${COMPOSE_PROJECT_NAME}_breaktest_results}"
 if [[ -n ${BREAKTEST_DB_DATA_PATH:-} ]]; then
     [[ $BREAKTEST_DB_DATA_PATH == /* && $BREAKTEST_DB_DATA_PATH != / && $BREAKTEST_DB_DATA_PATH != *:* && -d $BREAKTEST_DB_DATA_PATH ]] \
@@ -706,7 +739,7 @@ if (( POSTGRES_BACKUP == 1 )); then
         parse_db_list "$DB_LIST"
     else
         DB_LIST=$(get_dynamic_db_list) \
-            || die 'failed to retrieve customer database list from MongoDB'
+            || die 'failed to retrieve the customer database list'
         parse_db_list "$DB_LIST"
         register_database postgres
     fi
@@ -720,7 +753,11 @@ preflight_disk_space
 if (( POSTGRES_BACKUP == 1 )); then
     backup_grafana "${COMPOSE_PROJECT_NAME}_grafana_data"
 fi
-backup_mongodb
+if (( SQLITE_STORE == 1 )); then
+    backup_backend_store
+else
+    backup_mongodb
+fi
 backup_breaktest_db "$BREAKTEST_DB_VOLUME"
 
 tar -cf "$PARTIAL_TARBALL" -C "$BACKUP_PATH" "$BACKUP_BASENAME" \
@@ -753,7 +790,11 @@ verify_member_once "$PARTIAL_TARBALL" 'config.env'
 if [[ -s "$BACKUP_DIR/grafana_data.tar.gz" ]]; then
     verify_member_once "$PARTIAL_TARBALL" 'grafana_data.tar.gz'
 fi
-verify_member_once "$PARTIAL_TARBALL" 'mongodb_export.archive.gz'
+if (( SQLITE_STORE == 1 )); then
+    verify_member_once "$PARTIAL_TARBALL" 'backend_store.tar'
+else
+    verify_member_once "$PARTIAL_TARBALL" 'mongodb_export.archive.gz'
+fi
 if [[ -s "$BACKUP_DIR/breaktest_db_data.tar" ]]; then
     verify_member_once "$PARTIAL_TARBALL" 'breaktest_db_data.tar'
 fi

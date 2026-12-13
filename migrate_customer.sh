@@ -2,6 +2,12 @@
 # Copy finalized customer results without changing TimescaleDB or customer defaults.
 set -euo pipefail
 cd "$(dirname "$0")"
+# The copy records its progress in MongoDB, which this release no longer runs.
+# Installations move to the embedded store only after their copy is done.
+if grep -q '^BREAKTEST_STORE=sqlite$' config.env 2>/dev/null; then
+  echo "This installation runs on the embedded store; its TimescaleDB results were copied before the move." >&2
+  exit 1
+fi
 if [[ $# == 0 || ${1:-} == --help || ${1:-} == -h ]]; then
   cat <<'HELP'
 Usage: ./migrate_customer.sh plan --customer CUSTOMER_ID [--test TEST_ID ...]

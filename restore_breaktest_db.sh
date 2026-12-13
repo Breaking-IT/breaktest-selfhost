@@ -17,8 +17,10 @@ if [[ -f config.env ]]; then
     # shellcheck disable=SC1091
     source config.env
 fi
-# Same project and volume naming as full_backup.sh.
-COMPOSE_PROJECT_NAME=${BREAKTEST_COMPOSE_PROJECT_NAME:-$(basename "$(pwd -P)")}
+# Same project and volume naming as start.sh and full_backup.sh.
+# The project start.sh runs: the bundle sets BREAKTEST_COMPOSE_PROJECT_NAME,
+# a source checkout COMPOSE_PROJECT_NAME; both default to breaktest.
+COMPOSE_PROJECT_NAME=${BREAKTEST_COMPOSE_PROJECT_NAME:-${COMPOSE_PROJECT_NAME:-breaktest}}
 VOLUME="${BREAKTEST_DB_VOLUME_NAME:-${COMPOSE_PROJECT_NAME}_breaktest_results}"
 # The restore runs the backend image's --restore-breaktest-db. Use the image
 # this installation runs: a self-host bundle pins it in version.env (registry

@@ -8,122 +8,28 @@ This repository contains the public deployment bundle for running BreakTest from
 > commits or pull requests against this repository will be overwritten by the
 > next release — please report issues to BreakTest support instead.
 
-## Prepare MongoDB 8.3.9 for 9.0.8
+## Move from MongoDB to the embedded store
 
-The updated lifecycle scripts target MongoDB 9.0.8.
-They inspect the existing standalone server before Compose removes its
-container. FCV is server-wide: customers on the same server share it. Each
-independent installation is checked separately.
-
-For customers upgrading from a bundle whose `upgrade.sh` predates staged
-MongoDB upgrades, use this one-time bootstrap:
+From this release the backend keeps metadata and files in an embedded store in
+the `backend_data` volume; MongoDB is no longer part of BreakTest. New
+installations start on it. An installation created before it moves once:
 
 ```bash
-git pull --ff-only && ./upgrade.sh --no-bundle-update
+./migrate-to-sqlite.sh
 ```
 
-An already-running old script continues its old code after downloading a new
-script. It cannot run the new preflight during that invocation. To keep this
-path safe, Compose defaults to 8.3.9 when no `MONGODB_VERSION` is configured.
-If a customer runs only the old `upgrade.sh`, that first invocation safely
-updates the backend on MongoDB 8.3.9; migration 17 prepares FCV 8.3. Run the
-now-updated `upgrade.sh` again to finish the 9.0.8 upgrade. Updated launchers
-restart themselves after `git pull`, so subsequent bundle upgrades run the
-new code immediately.
+The script updates this bundle, pulls the new images, checks that MongoDB is
+reachable, that every TimescaleDB result has been copied to BreakTest DB and
+that there is enough disk space, then stops BreakTest, writes a MongoDB backup
+to `backups/mongodb-before-sqlite-<time>.archive.gz`, copies everything to the
+embedded store, stops MongoDB, sets `BREAKTEST_STORE=sqlite` in `config.env`
+and starts the new release. Downtime is the time of the backup and the copy.
+`./start.sh` and `./upgrade.sh` refuse an installation that has not moved, and
+change nothing.
 
-After preflight succeeds, the updated scripts persist `MONGODB_VERSION=9.0.8`
-in `config.env` before starting MongoDB. This prevents later Compose calls from
-selecting the 8.3 fallback. An explicit 8.3.9 pin is respected; remove it or
-select 9.0.8 when ready. A saved older 9.0 patch (such as 9.0.4) moves to
-9.0.8 on `upgrade.sh`, because patch releases within 9.0 need no FCV step.
-The upgrade waits for service health before cleaning up superseded images.
-
-The automatic sequence is:
-
-- An 8.2 server at FCV 8.2 first starts MongoDB 8.3.9 on the same volume.
-- An 8.3 server at FCV 8.2 advances to FCV 8.3, which is read back and verified.
-- An 8.3 server already at FCV 8.3 proceeds directly to MongoDB 9.0.8.
-- A 9.0 server at FCV 8.3 or 9.0 is left prepared; it is never downgraded.
-- A fresh installation without an existing data volume starts 9.0.8 directly.
-
-Authentication failures, unsupported versions, replica sets/sharded deployments,
-and unfinished FCV transitions stop the upgrade. After each verified check and
-successful start, the scripts record the server version and FCV in
-`.breaktest-mongodb-state` inside the MongoDB data volume. `./stop.sh` now
-stops all profiles without removing containers, retaining the original MongoDB
-binaries for the next preflight. Startup verifies that the running MongoDB version
-matches the requested image before reporting success.
-
-If containers are removed manually with `docker compose down`, the saved marker
-selects the recovery binaries. The script starts that version and reads the live
-FCV before allowing an upgrade, including an unfinished preparation at FCV 8.2.
-A stale marker never authorizes the target version by itself.
-
-For a legacy volume with neither a container nor a marker, supply the known
-previous server version once. For the office installation previously running 8.3.9:
-
-```bash
-MONGODB_RECOVERY_VERSION=8.3.9 ./start.sh
-```
-
-The recovery override selects only the initial binaries; the normal staged
-upgrade then runs automatically. It does not persist an 8.3 target in config.env.
-Unknown or unsupported versions are refused instead of guessed. Do not select
-an older version for a volume already upgraded to 9.0.
-
-Platform migration 17 remains an idempotent fallback and records completion
-when the backend starts. Deploying a separate intermediate backend release is
-not required. FCV 9.0 remains an explicit operator action for existing databases.
-No application document rewrite is required by the compatibility changes
-identified in the current backend queries.
-
-1. Schedule a maintenance window and finish active tests. Take a consistent
-   database backup and test restoring it into an isolated deployment. Retain
-   the deployment configuration and application images. Never copy a live
-   WiredTiger data directory as a backup.
-2. Test the upgrade in staging, then select `MONGODB_VERSION=9.0.8` in
-   `config.env` (or let the updated scripts select it). Use `./upgrade.sh` or `./start.sh` so the
-   preflight runs; direct `docker compose up` bypasses this protection.
-3. Watch for the verified FCV 8.3 message before the 9.0 container starts. If
-   preparation fails, resolve the reported state and retry. The script does not
-   continue to 9.0 or automatically roll back failed database transitions.
-4. Check the running database:
-
-   ```bash
-   docker exec mongodb mongosh --quiet --eval '
-     const admin = db.getSiblingDB("admin");
-     if (!admin.auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD)) throw new Error("Authentication failed");
-     printjson({server: db.version(), fcv: admin.runCommand({getParameter: 1, featureCompatibilityVersion: 1})});
-   '
-   ```
-
-5. Verify MongoDB health and logs, backend health, login, customer/scenario/test
-   reads and writes, a short test run, and backup/restore with tools supporting
-   MongoDB 9.0. For upgraded databases, expect server 9.0.8 and FCV 8.3;
-   fresh databases start at FCV 9.0. Retain FCV 8.3 during a burn-in period.
-6. Once the deployment is validated and a return to 8.3 is no longer expected,
-   explicitly enable the 9.0 features:
-
-   ```bash
-   docker exec mongodb mongosh --quiet --eval '
-     const admin = db.getSiblingDB("admin");
-     if (!admin.auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD)) throw new Error("Authentication failed");
-     const result = admin.runCommand({setFeatureCompatibilityVersion: "9.0", confirm: true});
-     if (!result.ok) throw new Error(JSON.stringify(result));
-     printjson(result);
-   '
-   ```
-
-Do not roll back by simply changing the image tag after enabling FCV 9.0.
-Follow MongoDB's downgrade procedure, including removing incompatible features
-and lowering FCV while the 9.0 server is still running, or restore the tested
-pre-upgrade backup into a separate 8.3 deployment. Even during burn-in, use the
-documented downgrade checks and a clean shutdown before replacing binaries.
-
-References: [9.0 release notes](https://www.mongodb.com/docs/manual/release-notes/9.0/),
-[standalone upgrade](https://www.mongodb.com/docs/manual/release-notes/9.0-upgrade-standalone/),
-[compatibility changes](https://www.mongodb.com/docs/manual/release-notes/9.0-compatibility/),
-[driver compatibility](https://www.mongodb.com/docs/drivers/compatibility/?driver-language=python&python-driver-framework=pymongo).
+If a step fails before the switch, MongoDB is unchanged and the script prints
+how to start the previous release again. The MongoDB volume is kept; the
+script prints the command to delete it once you are satisfied.
 
 ## Requirements
 
@@ -134,7 +40,7 @@ References: [9.0 release notes](https://www.mongodb.com/docs/manual/release-note
 
 ## Services and storage
 
-A new installation runs Traefik, the frontend, the backend, MongoDB, BreakTest
+A new installation runs Traefik, the frontend, the backend, BreakTest
 DB and the local load generator. Test results and synthetic monitoring are
 stored in BreakTest DB, which is always enabled (`BREAKTEST_DB_ENABLED=true`).
 
@@ -241,7 +147,7 @@ selects `process` mode if the probe fails. On a first install, `./start.sh`
 performs that probe immediately after pulling the image and falls back to
 process mode if needed.
 
-It writes `config.env` and generates local MongoDB, JWT, and credential-encryption secrets.
+It writes `config.env` and generates JWT, file-encryption and credential-encryption secrets.
 Image namespace, Compose project name, single-customer generator scope, and
 disabled AI are safe installer defaults.
 They remain editable in `config.env` after installation.
@@ -265,12 +171,14 @@ should run in a durable shell or service session: interrupting the command
 aborts the backup and terminates only the database dump sessions owned by that
 run. `MAX_PARALLEL` controls concurrent PostgreSQL dumps, while
 `BACKUP_DISK_HEADROOM_GB` adds free-space headroom to the preflight check.
-The backup contains `config.env`, MongoDB and the BreakTest DB results volume
+The backup contains `config.env`, the backend's embedded store
+(`backend_store.tar`) and the BreakTest DB results volume
 (`breaktest_db_data.tar`), plus the TimescaleDB databases and Grafana while
 TimescaleDB is enabled. With `TIMESCALEDB_ENABLED=false` they are skipped, even
 when their data is still on disk. Restore the BreakTest DB results with
-`./restore_breaktest_db.sh backups/full_backup_<timestamp>.tar`, together with
-MongoDB from the same archive; existing results are never overwritten.
+`./restore_breaktest_db.sh backups/full_backup_<timestamp>.tar` and the store
+with `./restore_backend_store.sh` from the same archive; existing results are
+never overwritten.
 
 ## Public URL and TLS
 

@@ -2,6 +2,30 @@
 
 Historical releases before this release history was introduced may not have notes.
 
+## 26.12.4 — 2026-12-13
+
+### Upgrade from MongoDB
+
+**Existing MongoDB installations need a one-time migration.** BreakTest now stores metadata in SQLite and encrypted files in the `backend_data` volume. New installations use this store automatically. Test results remain in BreakTest DB.
+
+1. Schedule downtime and let running tests finish. The migration stops BreakTest and interrupts any remaining tests. If TimescaleDB is enabled, wait until the Customers page shows that all results have been copied to BreakTest DB.
+2. Keep a backup of `config.env`, including your encryption keys. Allow at least twice the size of your MongoDB data in free space on the backup filesystem.
+3. In the self-host installation directory, run `git pull --ff-only` to get the new scripts, then run `./migrate-to-sqlite.sh`. Pass `--project-name` if you use a custom Compose project name. The usual start and upgrade scripts refuse to start an unmigrated installation.
+
+The script backs up MongoDB, copies metadata and files, and starts the new release. Keep the original MongoDB volume until you have verified your installation. If the move fails before the switch, follow the recovery instructions printed by the script.
+
+New full backups include `backend_store.tar`. Use `./restore_backend_store.sh` for metadata and files and `./restore_breaktest_db.sh` for results from the same backup.
+
+### Scenarios and navigation
+
+- Enable **Verify target TLS certificates** to require certificate checks for native BreakTest scenarios. Upgrade external generators and their workload images before enabling it. BreakTest checks generator support before dispatch. With the option off, the selected profile controls verification.
+- Switch customers and projects on small screens, scroll wide tables independently and view charts stacked vertically. Scenario files and variables have separate dialogs. Keyboard focus and Escape stay in the topmost dialog.
+
+### Runtime updates and fixes
+
+- The bundled Java BreakTest engine for JMeter plans is now 2026.12.13, with lower HTTP sampling overhead and faster property lookups. The backend packer and generator use BreakTest CLI 0.1.6. Traefik is now 3.8.2 and Hermes Agent is 1.0.2.
+- Reconnecting generators can replay completions for deleted tests without triggering spurious HTTP 400 warnings.
+
 ## 26.12.3 — 2026-12-09
 
 ### Upgrade notes

@@ -597,6 +597,25 @@ bt_results_copy_state() {
   ' 2>/dev/null
 }
 
+# This release keeps metadata and files in the backend's embedded store. An
+# installation whose data is still in MongoDB moves once, with
+# migrate-to-sqlite.sh, which then writes BREAKTEST_STORE=sqlite; new
+# installations start with it. Arguments: the config file, and the command
+# that moves the installation.
+bt_require_embedded_store() {
+  grep -q '^BREAKTEST_STORE=sqlite$' "${1:-config.env}" && return 0
+  cat >&2 <<TEXT
+Error: this installation's metadata and files are still in MongoDB, and this
+release no longer runs on MongoDB. Move them once, which also starts the new
+release:
+
+  ${2:-./migrate-to-sqlite.sh}
+
+Nothing was changed.
+TEXT
+  return 1
+}
+
 bt_configure_timescaledb() {
   local config_file="${1:-config.env}"
   local persist="${2:-true}"

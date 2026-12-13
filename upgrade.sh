@@ -165,6 +165,10 @@ fi
 
 target_version="$(pinned_version)"
 
+# Before anything changes: an installation still on MongoDB moves with
+# migrate-to-sqlite.sh, which also starts this release.
+bt_require_embedded_store config.env || exit 1
+
 if [ -z "$target_version" ] && ! grep -q '^BREAKTEST_VERSION=..*' config.env; then
   echo "Error: version.env not found and BREAKTEST_VERSION is not set in config.env." >&2
   exit 1
@@ -183,12 +187,6 @@ if [ -f version.env ]; then
 fi
 # shellcheck disable=SC1091
 source config.env
-MONGODB_VERSION="${MONGODB_VERSION:-9.0.8}"
-# A 9.0 patch release needs no FCV step, so an older saved 9.0 patch moves to
-# this bundle's patch. Other versions stay as configured.
-case "$MONGODB_VERSION" in
-  9.0.[0-7]) MONGODB_VERSION=9.0.8 ;;
-esac
 set +a
 # BreakTest DB is always on; TimescaleDB (with pg-proxy and Grafana) only for
 # installations that already use it.
@@ -267,16 +265,9 @@ bt_prepare_loadgenerator
 if profile_contains "${COMPOSE_PROFILES:-}" "loadgenerator" && [ "${LOAD_GENERATOR_RUN_MODE:-container}" = "container" ]; then
   COMPOSE_FILES+=(-f docker-compose.loadgenerator-container-mode.yaml)
 fi
-# Load after bundle update so the preflight matches the new Compose target.
-source "$(dirname "$0")/mongodb-upgrade.sh"
-bt_prepare_mongodb_upgrade "$PROJECT_NAME" $DOCKER_COMPOSE "${ENV_ARGS[@]}" "${COMPOSE_FILES[@]}" -p "$PROJECT_NAME"
-# Persist only after preparation succeeds, so later starts/direct Compose calls
-# cannot select the compatibility fallback and downgrade the database.
-bt_set_env_value config.env MONGODB_VERSION "$MONGODB_VERSION"
 # Stop the previous controller first; the new one applies schema migrations on start.
 $DOCKER_COMPOSE "${ENV_ARGS[@]}" "${COMPOSE_FILES[@]}" -p "$PROJECT_NAME" stop backend
 $DOCKER_COMPOSE "${ENV_ARGS[@]}" "${COMPOSE_FILES[@]}" -p "$PROJECT_NAME" up -d --remove-orphans --wait --wait-timeout "${BREAKTEST_STARTUP_HEALTH_TIMEOUT_SECONDS:-300}"
-bt_finish_mongodb_upgrade "$PROJECT_NAME" $DOCKER_COMPOSE "${ENV_ARGS[@]}" "${COMPOSE_FILES[@]}" -p "$PROJECT_NAME"
 $DOCKER_COMPOSE "${ENV_ARGS[@]}" "${COMPOSE_FILES[@]}" -p "$PROJECT_NAME" ps
 
 # Retain the old images if pull/start fails so operators can roll back. Once

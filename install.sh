@@ -426,10 +426,9 @@ HERMES_API_KEY=$hermes_api_key
 
 JWT_SECRET_KEY=$(random_hex 32)
 CREDENTIAL_ENCRYPTION_KEY=$(credential_key)
-MONGO_INITDB_ROOT_USERNAME=admin
-MONGO_INITDB_ROOT_PASSWORD=$(random_hex 24)
-
-MONGO_DATABASE=breakingit
+# Metadata and files live in the backend's embedded store. Installations
+# created before it move there once with migrate-to-sqlite.sh.
+BREAKTEST_STORE=sqlite
 
 LOAD_GENERATOR_TOKEN=local-token
 LOAD_GENERATOR_NAME=loadgenerator

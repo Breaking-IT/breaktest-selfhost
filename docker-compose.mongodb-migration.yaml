@@ -1,0 +1,35 @@
+# MongoDB as the releases before the embedded store ran it, used only by
+# migrate-to-sqlite.sh to read an installation's data one last time. Its volume
+# stays after the move, until the operator removes it.
+services:
+  mongodb:
+    # The version the installation last ran, which upgrade.sh saved in config.env.
+    image: mongo:${MONGODB_VERSION:-9.0.8}
+    restart: unless-stopped
+    command: ["mongod", "--logpath", "/var/log/mongodb/mongodb.log"]
+    environment:
+      - TZ=${TZ:-UTC}
+      - MONGO_INITDB_ROOT_USERNAME=${MONGO_INITDB_ROOT_USERNAME}
+      - MONGO_INITDB_ROOT_PASSWORD=${MONGO_INITDB_ROOT_PASSWORD}
+    volumes:
+      - mongodb_data:/data/db
+      - mongodb_logs:/var/log/mongodb
+    healthcheck:
+      # An unauthenticated ping only proves that mongod is listening.  The
+      # official image can leave a partially initialized database behind when
+      # the host runs out of disk during first boot, so verify the credentials
+      # that the backend will actually use.
+      test: ["CMD-SHELL", "mongosh --quiet --host 127.0.0.1 --username \"$${MONGO_INITDB_ROOT_USERNAME}\" --password \"$${MONGO_INITDB_ROOT_PASSWORD}\" --authenticationDatabase admin --eval \"db.adminCommand({ping: 1}).ok\" | grep -q '^1$'"]
+      interval: 60s
+      start_interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - breaktest-network
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  mongodb_data:
+  mongodb_logs:
