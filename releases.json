@@ -2,6 +2,14 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "26.12.6",
+      "date": "2026-12-14",
+      "source_commit": "b9b0ee727d191ed346f65c011bb35ec5c744ce03",
+      "previous_version": "26.12.5",
+      "previous_source_commit": "7ad388057c0106944a3885c29ca745910249dd31",
+      "notes": "### Live scatter plots\n\nResponse time scatter plots now move smoothly as new samples arrive during a running test. Use **Live** to pause or resume updates. Closing the plot or pausing stops the raw data stream. Live updates stop automatically at 20,000 points.\n\n### Network usage\n\nUse **Stack** on the live Network chart to see the combined traffic of the selected load generators. Live and summary charts now show bandwidth units such as Kbps, Mbps and Gbps.\n\n### JVM metrics\n\nLive, Test Summary and Compare now hide JVM memory controls and charts when heap measurements are unavailable."
+    },
+    {
       "version": "26.12.5",
       "date": "2026-12-14",
       "source_commit": "7ad388057c0106944a3885c29ca745910249dd31",
