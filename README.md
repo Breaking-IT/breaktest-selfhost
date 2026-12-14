@@ -608,8 +608,7 @@ this version. The backend refuses to start on an older database and says so.
 `BACKEND_NATIVE_UID`/`BACKEND_NATIVE_GID` default to the previous Python container's root
 identity to retain access to existing backup/results files without changing their ownership.
 You can configure a non-root identity after granting it access to those shared directories.
-Historical repair scripts remain offline utilities, and the NeoLoad/HAR converter
-implementations are unchanged by this control migration.
+Historical repair scripts remain offline utilities.
 
 ## Copy existing customer results to BreakTest DB
 

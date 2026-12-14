@@ -2,6 +2,16 @@
 
 Historical releases before this release history was introduced may not have notes.
 
+## 26.12.5 — 2026-12-14
+
+### Live dashboard
+
+Fixed gaps in request rate and response time charts during live tests and after a refresh. When older measurements arrive alongside new samples, the charts now keep the data between them.
+
+### Removed tools
+
+Record Script (HAR conversion) and Convert NeoLoad have been removed, including their public pages and conversion APIs. If you used either tool, convert your scripts outside BreakTest and upload the resulting JMeter or k6 files. Existing scripts are unaffected.
+
 ## 26.12.4 — 2026-12-13
 
 ### Upgrade from MongoDB

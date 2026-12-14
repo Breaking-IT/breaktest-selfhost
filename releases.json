@@ -2,6 +2,14 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "26.12.5",
+      "date": "2026-12-14",
+      "source_commit": "7ad388057c0106944a3885c29ca745910249dd31",
+      "previous_version": "26.12.4",
+      "previous_source_commit": "5265796e5f4cfb2852917daffcbfeecb1d99527b",
+      "notes": "### Live dashboard\n\nFixed gaps in request rate and response time charts during live tests and after a refresh. When older measurements arrive alongside new samples, the charts now keep the data between them.\n\n### Removed tools\n\nRecord Script (HAR conversion) and Convert NeoLoad have been removed, including their public pages and conversion APIs. If you used either tool, convert your scripts outside BreakTest and upload the resulting JMeter or k6 files. Existing scripts are unaffected."
+    },
+    {
       "version": "26.12.4",
       "date": "2026-12-13",
       "source_commit": "5265796e5f4cfb2852917daffcbfeecb1d99527b",
