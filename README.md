@@ -44,6 +44,12 @@ A new installation runs Traefik, the frontend, the backend, BreakTest
 DB and the local load generator. Test results and synthetic monitoring are
 stored in BreakTest DB, which is always enabled (`BREAKTEST_DB_ENABLED=true`).
 
+The server and migration images use the same `BREAKTEST_DB_VERSION`.
+`BREAKTEST_DB_SOURCE_COMMIT` in version.env identifies the database source for
+the published pair. No source checkout is needed. Keep the existing results
+volume and admin token on upgrade. The source change itself requires no
+conversion of BreakTest DB results.
+
 TimescaleDB, pg-proxy and the local Grafana are only used by installations that
 already ran them. They are controlled by `TIMESCALEDB_ENABLED`:
 
@@ -341,8 +347,9 @@ a Docker socket can actually be bind-mounted (preferring
 `/var/run/docker.sock` inside Docker Desktop or Colima VMs over the macOS
 client path from `DOCKER_HOST` / `docker context inspect`). On a first install,
 `./start.sh` performs the real probe after pulling the image. It also repeats
-the check on later starts and falls back to process mode if the socket is no
-longer mountable.
+the check on later starts. If the socket is still unavailable after four attempts,
+it warns and starts in process mode. Live and Test Summary identify this as
+**Process (Docker fallback)**.
 Set `LOAD_GENERATOR_DOCKER_SOCKET` only when the probe must use a specific
 path. The optional CPU and memory limits cap the load generator; container-mode
 test workloads inherit the same limits.

@@ -2,6 +2,28 @@
 
 Historical releases before this release history was introduced may not have notes.
 
+## 26.12.7 — 2026-12-15
+
+### Live tests
+
+- Pause and resume BreakTest RS load schedules. Active users and elapsed time continue during a pause. The finish time moves later by the length of the pause, even if you reload the dashboard.
+- Live scatter plots keep updating past 20,000 points. A live read taking 700 ms or longer pauses updates and shows a Resume button. Zooming preserves point colors.
+- Fullscreen charts show the current table and sort order immediately. Empty transaction panels collapse until data arrives. Error counts display without time units.
+- BreakTest RS generators use quiet mode when available. Run timing starts on launch without waiting for console output. Failed RS runs that have ended can finalize with incomplete telemetry clearly flagged.
+
+### Load generators and reports
+
+- Live and Test Summary separate host and workload memory and show the execution mode. Generators retry Docker startup and report when they fall back to process mode. The EC2 wizard identifies missing regional prerequisites.
+- Request Analysis now offers the locations shown in the chart. Summary and comparison indexes scroll independently. Press Escape to dismiss the topmost dialog.
+
+### Account invitations
+
+Welcome emails contain a single-use password setup link valid for 24 hours. Administrators can resend invitations to enabled users who have never signed in. Password reset links still expire after 30 minutes and now open directly.
+
+### Upgrading
+
+Upgrade load generators for the new controls and memory reporting. RS pause requires a runtime with pause and resume support. The database server and migration images now use the standalone BreakTest DB source. Keep your existing results volume and admin token. No results conversion is required.
+
 ## 26.12.6 — 2026-12-14
 
 ### Live scatter plots

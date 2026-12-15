@@ -1024,6 +1024,20 @@ EOF
   return 1
 }
 
+bt_wait_for_loadgenerator_socket() {
+  local attempt
+  for attempt in 1 2 3 4; do
+    if bt_select_mountable_docker_socket "$1"; then
+      return 0
+    fi
+    if [ "$attempt" -lt 4 ]; then
+      echo "Docker socket probe failed (attempt $attempt of 4). Retrying in 2 seconds." >&2
+      sleep 2
+    fi
+  done
+  return 1
+}
+
 bt_prepare_loadgenerator() {
   local run_mode="${LOAD_GENERATOR_RUN_MODE:-container}"
   local docker_gid="${LOAD_GENERATOR_DOCKER_GID:-}"
@@ -1037,10 +1051,11 @@ bt_prepare_loadgenerator() {
   bt_configure_loadgenerator_identity config.env || return 1
   bt_prepare_loadgenerator_files_directory loadgenerator/files || return 1
 
+  export LOAD_GENERATOR_DOCKER_FALLBACK=false
   case "$run_mode" in
     container)
       probe_image=$(bt_loadgenerator_probe_image || true)
-      if bt_select_mountable_docker_socket "$probe_image"; then
+      if bt_wait_for_loadgenerator_socket "$probe_image"; then
         docker_socket="$BT_SELECTED_DOCKER_SOCKET"
         if [ -z "${HOST_TESTPLAN_PATH:-}" ]; then
           HOST_TESTPLAN_PATH="$(pwd -P)/loadgenerator/files"
@@ -1064,6 +1079,7 @@ bt_prepare_loadgenerator() {
       fi
       bt_container_mode_unavailable_reason >&2
       echo "Falling back to process mode so the stack can start." >&2
+      LOAD_GENERATOR_DOCKER_FALLBACK=true
       LOAD_GENERATOR_RUN_MODE="process"
       export LOAD_GENERATOR_RUN_MODE
       echo "Load generator mode: process"
