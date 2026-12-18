@@ -45,7 +45,7 @@ DB and the local load generator. Test results and synthetic monitoring are
 stored in BreakTest DB, which is always enabled (`BREAKTEST_DB_ENABLED=true`).
 
 The server and migration images use the same `BREAKTEST_DB_VERSION`.
-`BREAKTEST_DB_SOURCE_COMMIT` in version.env identifies the database source for
+`BREAKTEST_DB_SOURCE_VERSION` in version.env identifies the upstream release tag for
 the published pair. No source checkout is needed. Keep the existing results
 volume and admin token on upgrade. The source change itself requires no
 conversion of BreakTest DB results.
@@ -307,17 +307,96 @@ To temporarily run a different version (rollback, release candidate), set
 `BREAKTEST_VERSION` in `config.env`; it takes precedence over all per-image
 versions in `version.env`. Remove the override to follow bundle releases again.
 
+### Docker runtime sources and licenses
+
+BreakTest runtime images include GNU GPL and LGPL license texts, component
+versions and source instructions under `/licenses/system/`. The matching
+source image is available from the same registry at no additional charge.
+Use the image label to find the exact source tag, even when services in one
+release have different versions.
+
+For a running local load generator, copy the sources without starting another
+service. The source download includes Chromium and can exceed 2 GB.
+
+```bash
+container=$(docker compose --env-file version.env --env-file config.env --profile loadgenerator ps -q loadgenerator)
+image=$(docker inspect --format '{{.Image}}' "$container")
+source_tag=$(docker image inspect --format '{{index .Config.Labels "nl.breakingit.corresponding-source"}}' "$image")
+platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")
+docker pull --platform "$platform" "$source_tag"
+source_id=$(docker create --platform "$platform" "$source_tag")
+docker cp "$source_id:/source" ./generator-source
+docker rm "$source_id"
+docker cp "$container:/licenses/system/SHA256SUMS" ./generator-source/runtime-checksums
+(cd generator-source && sha256sum -c runtime-checksums)
+```
+
+The source archive includes Alpine build recipes, patches and BusyBox
+configuration, Chromium sources and credits, and matching Debian sources
+where applicable. See `notices/NOTICE.txt` for rebuild instructions and
+library replacement rights. Mirror source images alongside runtimes for
+offline installations. Older images without this label predate this
+packaging. Identify them by digest and architecture when contacting
+BreakTest support.
+
+### Rust components and Inter fonts
+
+The backend and load generator include unmodified Rust components licensed
+under the Mozilla Public License 2.0, including dependencies of the bundled
+`bt` CLI. Each image supplies their original source archives at no charge in
+`/licenses/rust/`, alongside the license and upstream links in `NOTICE.txt`.
+For example, to copy the backend sources from a running installation, run
+
+```bash
+docker compose --env-file version.env --env-file config.env \
+  cp backend:/licenses/rust ./backend-rust-sources
+```
+
+Extract the `.crate` files with `tar -xzf`. The MPL governs these source files,
+including your rights to modify and redistribute them.
+
+The frontend serves the Inter font copyright notice and SIL Open Font
+License 1.1 at `/licenses/Inter-OFL.txt` on your BreakTest site. The same
+file is available inside the frontend image at `/licenses/fonts/Inter-OFL.txt`.
+
+### JMeter WebSocket Samplers (LGPL-3.0-or-later)
+
+Stock Apache JMeter in the load generator uses Peter Doornbosch’s JMeter
+WebSocket Samplers 1.3.1 under the GNU Lesser General Public License,
+version 3 or later. BreakTest JMeter uses its native WebSocket implementation.
+
+The image includes the plugin source, build scripts, copyright notices and
+both license texts. To copy them from a running local generator, run
+
+```bash
+docker compose --env-file version.env --env-file config.env --profile loadgenerator \
+  cp loadgenerator:/licenses/jmeter-websocket-samplers ./websocket-plugin
+```
+
+See `NOTICE.txt` in that directory for instructions to rebuild and replace
+the plugin, including when using separate workload containers.
+
 ### Modified k6 component (AGPL-3.0)
 
-The optional BreakTest load generator includes a modified version of
-[Grafana k6](https://github.com/grafana/k6). The complete corresponding source code for
-Breaking-IT's modified k6 component, including the build scripts and the GNU Affero General
-Public License v3.0 text, is publicly available at
-[Breaking-IT/k6](https://github.com/Breaking-IT/k6).
+Breaking IT modified [Grafana k6](https://github.com/grafana/k6) for BreakTest
+results storage, transactions and browser metrics. The bundled revision dates
+from 2026-11-09 and is licensed under the GNU Affero General Public License v3.
 
-The fork's [`breakingit` branch](https://github.com/Breaking-IT/k6/tree/breakingit) contains
-the current source and immutable source-release tags are published there. This notice applies
-to the k6 component only; it does not change the license terms for other BreakTest components.
+[Download the complete k6 source](https://codeload.github.com/Breaking-IT/k6/tar.gz/6c2d1aa43564bacc6844fc6a9624243ab5949983)
+or [browse the exact revision](https://github.com/Breaking-IT/k6/tree/6c2d1aa43564bacc6844fc6a9624243ab5949983)
+at no charge.
+
+The load generator image also contains the source archive, vendored dependencies,
+build scripts, license and modification notice. To retrieve these files from
+a running local generator, run
+
+```bash
+docker compose --env-file version.env --env-file config.env --profile loadgenerator \
+  cp loadgenerator:/licenses/k6 ./k6-source
+```
+
+See `k6-source/NOTICE.txt` for offline build instructions. If running a
+different generator version, use the source supplied with that image.
 
 ## Local Load Generator
 

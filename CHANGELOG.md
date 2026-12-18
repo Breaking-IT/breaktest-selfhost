@@ -2,6 +2,25 @@
 
 Historical releases before this release history was introduced may not have notes.
 
+## 26.12.8 — 2026-12-18
+
+### Run tests from your own network
+
+- Choose **Run from CLI** on a saved BreakTest scenario to generate a shell or CI command. Use a project-scoped CLI token to run a specific scenario version and stream results to Cloud. Start and stop the test on the runner.
+- External runs require BreakTest DB storage. Allow 8 MiB ingestion requests through your proxy and increase upload limits for larger scenario packages. Failed samples can include request bodies, response bodies and screenshots. Set `BT_CLOUD_ERROR_DETAILS=false` on the runner to omit these diagnostics.
+
+### Results and reports
+
+- Average and minimum request rates now include idle intervals. Summaries also include the first second when a run starts partway through it.
+- Download standalone HTML reports or choose **Print / Save as PDF** in summaries and comparisons. Printing includes rows across table pages. Summary reports group repeated errors and flag when more than 100 groups match.
+- If a load generator loses contact with BreakTest DB, the remaining generators continue their assigned work. Once they finish, Cloud saves the available results, marks gaps and reports inconclusive SLOs. This requires heartbeat support on every selected generator.
+- Zoom into clusters on the load generator map, select cities by name and choose between datacenters at the same location. Live dashboards and load generators now compress WebSocket traffic when supported.
+
+### Upgrading
+
+- This release includes BreakTest CLI 0.1.8 and BreakTest DB 0.3.0. Deploy the DB and updated Traefik routes before the backend and generators. Custom proxies must forward producer heartbeat requests. A 60-second loss of DB contact can permanently retire a writer even if the remote generator is still running. Avoid downgrading during an active test with producer timeouts.
+- Report API clients must replace `/export/pdf` with `/export/html` for both single tests and comparisons. The response is a `text/html` attachment. Use the browser print dialog to save a PDF.
+
 ## 26.12.7 — 2026-12-15
 
 ### Live tests

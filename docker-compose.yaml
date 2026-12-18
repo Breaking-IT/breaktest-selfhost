@@ -432,7 +432,7 @@ services:
       start_period: 10s
     labels:
       - traefik.enable=true
-      - traefik.http.routers.breaktest-db-ingest.rule=PathRegexp(`^/runs/[A-Za-z0-9_-]{1,64}/(hello|ingest/batch|watermark|finish)$$`) && Method(`POST`)
+      - traefik.http.routers.breaktest-db-ingest.rule=PathRegexp(`^/runs/[A-Za-z0-9_-]{1,64}/(hello|ingest/batch|watermark|heartbeat|finish)$$`) && Method(`POST`)
       - traefik.http.routers.breaktest-db-ingest.entrypoints=${TRAEFIK_ENTRYPOINTS:-web}
       - traefik.http.routers.breaktest-db-ingest.priority=170
       - traefik.http.routers.breaktest-db-ingest.tls=${TRAEFIK_TLS:-false}
