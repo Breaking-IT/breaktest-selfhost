@@ -6,11 +6,14 @@ source "$(dirname "$0")/config-helpers.sh"
 
 PROJECT_NAME=""
 UPDATE_BUNDLE=true
+ASSUME_YES=false
 ORIGINAL_ARGS=("$@")
 
 usage() {
   cat <<'EOF'
-Usage: ./upgrade.sh [--project-name name] [--no-bundle-update]
+Usage: ./upgrade.sh [--project-name name] [--no-bundle-update] [--yes]
+
+  --yes         Confirm the one-time results and SQLite migration without prompting
 
   --project-name name
                 Docker Compose project name to upgrade
@@ -32,6 +35,10 @@ while [ "$#" -gt 0 ]; do
         exit 1
       fi
       shift 2
+      ;;
+    --yes)
+      ASSUME_YES=true
+      shift
       ;;
     --no-bundle-update)
       UPDATE_BUNDLE=false
@@ -165,9 +172,11 @@ fi
 
 target_version="$(pinned_version)"
 
-# Before anything changes: an installation still on MongoDB moves with
-# migrate-to-sqlite.sh, which also starts this release.
-bt_require_embedded_store config.env || exit 1
+if ! grep -q '^BREAKTEST_STORE=sqlite$' config.env; then
+  source ./legacy-upgrade.sh
+  bt_upgrade_legacy
+  exit 0
+fi
 
 if [ -z "$target_version" ] && ! grep -q '^BREAKTEST_VERSION=..*' config.env; then
   echo "Error: version.env not found and BREAKTEST_VERSION is not set in config.env." >&2
@@ -188,45 +197,11 @@ fi
 # shellcheck disable=SC1091
 source config.env
 set +a
-# BreakTest DB is always on; TimescaleDB (with pg-proxy and Grafana) only for
-# installations that already use it.
 bt_require_breaktest_db config.env
-bt_configure_timescaledb config.env
-if bt_timescaledb_enabled; then
-  bt_validate_postgres_wal_settings
-fi
+bt_retire_legacy_profiles config.env
 bt_apply_image_version_overrides config.env
 
 bt_configure_public_runtime config.env
-bt_configure_grafana_profile config.env
-
-prepare_postgres_data_path() {
-  local data_path="${POSTGRES_DATA_PATH:-}"
-  if [ -z "$data_path" ]; then
-    return
-  fi
-  case "$data_path" in
-    /*) ;;
-    *)
-      echo "Error: POSTGRES_DATA_PATH must be an absolute host path: $data_path" >&2
-      exit 1
-      ;;
-  esac
-  if [ -e "$data_path" ] && [ ! -d "$data_path" ]; then
-    echo "Error: POSTGRES_DATA_PATH is not a directory: $data_path" >&2
-    exit 1
-  fi
-  if ! mkdir -p -- "$data_path"; then
-    echo "Error: could not create POSTGRES_DATA_PATH: $data_path" >&2
-    exit 1
-  fi
-  echo "TimescaleDB data: bind mount $data_path"
-}
-
-if bt_timescaledb_enabled; then
-  prepare_postgres_data_path
-fi
-
 if grep -q '^BREAKTEST_VERSION=..*' config.env; then
   echo "Warning: BREAKTEST_VERSION override in config.env is active: ${BREAKTEST_VERSION}"
   echo "The bundle pins ${target_version:-unknown}; remove the override from config.env to follow bundle releases."

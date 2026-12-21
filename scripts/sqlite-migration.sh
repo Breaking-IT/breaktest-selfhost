@@ -1,6 +1,6 @@
 #!/bin/bash
 # The one-time move of an installation's metadata and files from MongoDB into
-# the backend's embedded store. Used by deploy/selfhost/migrate-to-sqlite.sh
+# the backend's embedded store. Used by deploy/selfhost/scripts/migrate-to-sqlite.sh
 # and by a source checkout's `./start.sh --migrate-to-sqlite`, after
 # config-helpers.sh. See docs/embedded-metadata-storage-plan.md.
 #
@@ -69,7 +69,10 @@ bt_migrate_to_sqlite() {
   if bt_timescaledb_enabled; then
     # The results-migration service writes its progress and each customer's
     # switch to MongoDB. Those writes must be in MongoDB before it is copied.
-    state=$(bt_results_copy_state "$mongodb") || state=unknown
+    state=$(bt_results_copy_state "$mongodb") || {
+      echo "Cannot verify the results copy. Resolve the MongoDB error above before migrating." >&2
+      return 1
+    }
     if [ "$state" != done ]; then
       cat >&2 <<TEXT
 Error: the copy of TimescaleDB results to BreakTest DB is not finished (state: ${state:-none}).
@@ -95,6 +98,11 @@ TEXT
     return 1
   }
 
+  # Check again without writers before committing to the SQLite snapshot.
+  if bt_timescaledb_enabled && [ "$(bt_results_copy_state "$mongodb")" != done ]; then
+    bt_migration_failed "the results copy changed during shutdown. Resume it before retrying."
+    return 1
+  fi
   dump="$backup_dir/mongodb-before-sqlite-$(date +%Y%m%d_%H%M%S).archive.gz"
   echo "Backing up MongoDB to $dump ..."
   if ! docker exec "$mongodb" mongodump --authenticationDatabase admin \

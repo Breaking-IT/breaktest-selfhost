@@ -1,7 +1,7 @@
 #!/bin/bash
 # Restore BreakTest DB results from a full_backup.sh archive into the BreakTest DB volume.
 # Runs that already exist are kept; a different bundle under the same id is
-# reported and never overwritten. Restore MongoDB from the same archive too, so
+# reported and never overwritten. Restore the embedded store from the same archive too, so
 # the test documents that reference these results exist.
 #
 # Usage: ./restore_breaktest_db.sh backups/full_backup_YYYYmmdd_HHMMSS.tar

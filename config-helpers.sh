@@ -5,21 +5,6 @@
 # shellcheck source=breaktest-db.sh
 source "$(dirname "${BASH_SOURCE[0]}")/breaktest-db.sh"
 
-bt_validate_postgres_wal_settings() {
-  local wal_level="${POSTGRES_WAL_LEVEL:-minimal}"
-  local senders="${POSTGRES_MAX_WAL_SENDERS:-0}"
-  if [[ ! "$senders" =~ ^[0-9]+$ ]]; then
-    echo "Error: POSTGRES_MAX_WAL_SENDERS must be a non-negative integer; got $senders. Fix config.env before starting or upgrading. Services have not been recreated." >&2
-    return 1
-  fi
-  if [ "$(printf '%s' "$wal_level" | tr '[:upper:]' '[:lower:]')" = minimal ] &&
-     [[ ! "$senders" =~ ^0+$ ]]; then
-    echo "Error: POSTGRES_WAL_LEVEL=minimal requires POSTGRES_MAX_WAL_SENDERS=0; got $senders. PostgreSQL will not start with this combination." >&2
-    echo "Set POSTGRES_MAX_WAL_SENDERS=0 in config.env, or use POSTGRES_WAL_LEVEL=replica or logical if replication is required. Services have not been recreated." >&2
-    return 1
-  fi
-}
-
 bt_env_bool() {
   local name="$1"
   local value="${2:-}"
@@ -305,16 +290,12 @@ bt_configure_public_runtime() {
   local configured_frontend_rule="${TRAEFIK_FRONTEND_RULE:-}"
   local configured_backend_rule="${TRAEFIK_BACKEND_RULE:-}"
   local configured_websocket_rule="${TRAEFIK_WEBSOCKET_RULE:-}"
-  local configured_pg_proxy_rule="${TRAEFIK_PG_PROXY_RULE:-}"
-  local configured_grafana_rule="${TRAEFIK_GRAFANA_RULE:-}"
   local generated_entrypoints generated_tls generated_cert_resolver
   local generated_frontend_rule generated_backend_rule
-  local generated_websocket_rule generated_pg_proxy_rule
-  local generated_grafana_rule
+  local generated_websocket_rule
   local preserve_entrypoints=false preserve_tls=false preserve_cert_resolver=false
   local preserve_frontend_rule=false preserve_backend_rule=false
-  local preserve_websocket_rule=false preserve_pg_proxy_rule=false
-  local preserve_grafana_rule=false
+  local preserve_websocket_rule=false
   local custom_traefik_keys=""
 
   if [ "${ENABLE_SSL+x}" = "x" ] || [ "${ENABLE_HTTPS+x}" = "x" ]; then
@@ -381,14 +362,10 @@ bt_configure_public_runtime() {
     generated_frontend_rule='PathPrefix(`/`)'
     generated_backend_rule='PathPrefix(`/api`)'
     generated_websocket_rule='PathPrefix(`/ws`)'
-    generated_pg_proxy_rule='PathPrefix(`/ingest`) || PathPrefix(`/upsert`)'
-    generated_grafana_rule='PathPrefix(`/grafana`)'
   else
     generated_frontend_rule="Host(\`$BT_PUBLIC_HOST\`) && (PathPrefix(\`/\`))"
     generated_backend_rule="Host(\`$BT_PUBLIC_HOST\`) && (PathPrefix(\`/api\`))"
     generated_websocket_rule="Host(\`$BT_PUBLIC_HOST\`) && (PathPrefix(\`/ws\`))"
-    generated_pg_proxy_rule="Host(\`$BT_PUBLIC_HOST\`) && (PathPrefix(\`/ingest\`) || PathPrefix(\`/upsert\`))"
-    generated_grafana_rule="Host(\`$BT_PUBLIC_HOST\`) && PathPrefix(\`/grafana\`)"
   fi
 
   if [ -n "$configured_entrypoints" ] && [ "$configured_entrypoints" != "$generated_entrypoints" ]; then
@@ -415,14 +392,6 @@ bt_configure_public_runtime() {
     preserve_websocket_rule=true
     custom_traefik_keys="${custom_traefik_keys:+$custom_traefik_keys, }TRAEFIK_WEBSOCKET_RULE"
   fi
-  if [ -n "$configured_pg_proxy_rule" ] && [ "$configured_pg_proxy_rule" != "$generated_pg_proxy_rule" ]; then
-    preserve_pg_proxy_rule=true
-    custom_traefik_keys="${custom_traefik_keys:+$custom_traefik_keys, }TRAEFIK_PG_PROXY_RULE"
-  fi
-  if [ -n "$configured_grafana_rule" ] && [ "$configured_grafana_rule" != "$generated_grafana_rule" ]; then
-    preserve_grafana_rule=true
-    custom_traefik_keys="${custom_traefik_keys:+$custom_traefik_keys, }TRAEFIK_GRAFANA_RULE"
-  fi
 
   if [ "$persist" = true ] && [ -f "$config_file" ] && { [ "$legacy_present" = true ] || [ "${BREAKTEST_PUBLIC_URL:-}" != "$BT_PUBLIC_URL" ] || [ "${BREAKTEST_TLS_MODE:-}" != "$tls_mode" ]; }; then
     backup_file="${config_file}.before-public-url.$(date +%Y%m%d%H%M%S)"
@@ -438,8 +407,6 @@ bt_configure_public_runtime() {
     [ "$preserve_frontend_rule" = true ] || bt_remove_env_value "$config_file" TRAEFIK_FRONTEND_RULE
     [ "$preserve_backend_rule" = true ] || bt_remove_env_value "$config_file" TRAEFIK_BACKEND_RULE
     [ "$preserve_websocket_rule" = true ] || bt_remove_env_value "$config_file" TRAEFIK_WEBSOCKET_RULE
-    [ "$preserve_pg_proxy_rule" = true ] || bt_remove_env_value "$config_file" TRAEFIK_PG_PROXY_RULE
-    [ "$preserve_grafana_rule" = true ] || bt_remove_env_value "$config_file" TRAEFIK_GRAFANA_RULE
     echo "Migrated public endpoint settings in $config_file (backup: $backup_file)"
   fi
 
@@ -453,22 +420,17 @@ bt_configure_public_runtime() {
   TRAEFIK_FRONTEND_RULE="$generated_frontend_rule"
   TRAEFIK_BACKEND_RULE="$generated_backend_rule"
   TRAEFIK_WEBSOCKET_RULE="$generated_websocket_rule"
-  TRAEFIK_PG_PROXY_RULE="$generated_pg_proxy_rule"
-  TRAEFIK_GRAFANA_RULE="$generated_grafana_rule"
   [ "$preserve_entrypoints" = true ] && TRAEFIK_ENTRYPOINTS="$configured_entrypoints"
   [ "$preserve_tls" = true ] && TRAEFIK_TLS="$configured_tls"
   [ "$preserve_cert_resolver" = true ] && TRAEFIK_CERT_RESOLVER="$configured_cert_resolver"
   [ "$preserve_frontend_rule" = true ] && TRAEFIK_FRONTEND_RULE="$configured_frontend_rule"
   [ "$preserve_backend_rule" = true ] && TRAEFIK_BACKEND_RULE="$configured_backend_rule"
   [ "$preserve_websocket_rule" = true ] && TRAEFIK_WEBSOCKET_RULE="$configured_websocket_rule"
-  [ "$preserve_pg_proxy_rule" = true ] && TRAEFIK_PG_PROXY_RULE="$configured_pg_proxy_rule"
-  [ "$preserve_grafana_rule" = true ] && TRAEFIK_GRAFANA_RULE="$configured_grafana_rule"
   if [ -n "$custom_traefik_keys" ]; then
     echo "Preserving customized Traefik settings: $custom_traefik_keys"
   fi
   export TRAEFIK_ENTRYPOINTS TRAEFIK_TLS TRAEFIK_CERT_RESOLVER
-  export TRAEFIK_FRONTEND_RULE TRAEFIK_BACKEND_RULE TRAEFIK_WEBSOCKET_RULE TRAEFIK_PG_PROXY_RULE
-  export TRAEFIK_GRAFANA_RULE
+  export TRAEFIK_FRONTEND_RULE TRAEFIK_BACKEND_RULE TRAEFIK_WEBSOCKET_RULE
 }
 
 bt_uses_https_compose() {
@@ -517,70 +479,6 @@ bt_remove_profile() {
   printf '%s' "$result"
 }
 
-bt_normalize_ip_ranges() {
-  local allowlist_raw="$1"
-  local setting_name="$2"
-  local range=""
-  local result=""
-
-  case "$allowlist_raw" in
-    \"*\") allowlist_raw="${allowlist_raw#\"}"; allowlist_raw="${allowlist_raw%\"}" ;;
-    \'*\') allowlist_raw="${allowlist_raw#\'}"; allowlist_raw="${allowlist_raw%\'}" ;;
-  esac
-
-  while IFS= read -r range; do
-    range=$(printf '%s' "$range" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-    [ -n "$range" ] || continue
-    if [[ ! "$range" =~ ^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$ ]]; then
-      echo "Error: invalid ${setting_name} entry '$range'. Use comma-separated IPs or CIDR ranges only." >&2
-      return 1
-    fi
-    if [[ "$range" != */* ]]; then
-      if [[ "$range" == *.* ]]; then
-        range="$range/32"
-      else
-        range="$range/128"
-      fi
-    fi
-    if [ -z "$result" ]; then
-      result="$range"
-    else
-      result="$result,$range"
-    fi
-  done <<EOF
-$(printf '%s' "$allowlist_raw" | tr ',' '\n')
-EOF
-
-  if [ -z "$result" ]; then
-    echo "Error: ${setting_name} must contain at least one IP/CIDR range" >&2
-    return 1
-  fi
-
-  printf '%s' "$result"
-}
-
-bt_configure_grafana_ip_allowlist() {
-  local allowlist_raw="${GRAFANA_IP_ALLOWLIST:-127.0.0.1/32,::1/128}"
-  local normalized=""
-
-  normalized=$(bt_normalize_ip_ranges "$allowlist_raw" GRAFANA_IP_ALLOWLIST) || return 1
-
-  TRAEFIK_GRAFANA_IP_ALLOWLIST="$normalized"
-  export TRAEFIK_GRAFANA_IP_ALLOWLIST
-  echo "Grafana IP allowlist configured: $TRAEFIK_GRAFANA_IP_ALLOWLIST" >&2
-}
-
-bt_generate_grafana_db_password() {
-  openssl rand -hex 24 2>/dev/null || {
-    echo "Error: openssl is required to generate the Grafana read-only database password" >&2
-    return 1
-  }
-}
-
-# TimescaleDB, pg-proxy and the local Grafana are only used by installations
-# that already ran them. New installations write TIMESCALEDB_ENABLED=false; an
-# older config.env without the setting keeps TimescaleDB when it has a
-# PostgreSQL password, and the value is written so it is explicit from now on.
 bt_timescaledb_enabled() {
   [ "${TIMESCALEDB_ENABLED:-true}" = true ]
 }
@@ -592,9 +490,70 @@ bt_results_copy_state() {
   docker exec -e BT_DB="${MONGO_DATABASE:-breakingit}" "$1" mongosh --quiet --eval '
     const a = db.getSiblingDB("admin");
     if (!a.auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD)) throw new Error("MongoDB authentication failed");
-    const p = db.getSiblingDB(process.env.BT_DB).config.findOne({_id: "results_migration"}, {state: 1});
-    print(p && p.state ? p.state : "none");
-  ' 2>/dev/null
+    const store = db.getSiblingDB(process.env.BT_DB);
+    const p = store.config.findOne({_id: "results_migration"});
+    let state = p?.state || "none";
+    // A completed pass can skip active tests or an empty source. An admin
+    // can also switch a customer back after the first pass.
+    if (state === "done") {
+      // The pinned copier selects tests by the lowercase string form of the
+      // customer ObjectId. Never silently skip a malformed configuration.
+      const ids = [];
+      for (const config of store.timescaledb.find({}, {customer_id: 1})) {
+        const id = config.customer_id;
+        if (typeof id !== "string" || !/^[0-9a-f]{24}$/.test(id)) {
+          throw new Error("Invalid timescaledb.customer_id on configuration " + config._id +
+                          ". Expected a lowercase 24-character hexadecimal string. Check the legacy mapping before retrying.");
+        }
+        ids.push(ObjectId(id));
+      }
+      for (const c of store.customers.find({_id: {$in: ids}})) {
+        const progress = p.customers?.[c._id.toString()];
+        if (c.resultsStorageBackend !== "breaktest-db" ||
+            !(c.syntheticMonitoringMigratedAt || c.syntheticMonitoringStorageBackend === "breaktest-db") ||
+            progress?.state !== "done" || !progress.tests ||
+            progress.tests.not_copied || progress.tests.empty || progress.tests.failed) {
+          state = "attention";
+          break;
+        }
+      }
+    }
+    // A completed pass can predate a new test. Match the historical
+    // reader by test id, customer and verified application availability.
+    if (state === "done") {
+      const problems = store.tests.aggregate([
+        {$match: {resultsStorageBackend: {$ne: "breaktest-db"}}},
+        {$project: {key: {$toString: "$_id"}, customer_id: 1}},
+        {$lookup: {from: "results_storage_migrations", localField: "key", foreignField: "_id",
+                   pipeline: [{$project: {customer_id: 1, state: 1, application_available: 1}}], as: "copy"}},
+        // Matching BSON strings are required by the copier and historical reader.
+        // Coercing IDs here could approve a copy the application cannot read.
+        {$set: {wrongCustomer: {$or: [
+          {$ne: [{$type: "$customer_id"}, "string"]},
+          {$eq: ["$customer_id", ""]},
+          {$and: [
+            {$gt: [{$size: "$copy"}, 0]},
+            {$ne: ["$customer_id", {$ifNull: [{$first: "$copy.customer_id"}, null]}]}
+          ]}
+        ]}}},
+        {$match: {$or: [
+          {"copy.state": {$ne: "verified"}},
+          {"copy.application_available": {$ne: true}},
+          {wrongCustomer: true}
+        ]}},
+        {$limit: 1}
+      ]);
+      if (problems.hasNext()) {
+        const problem = problems.next();
+        if (problem.wrongCustomer) {
+          throw new Error("Invalid or mismatched customer_id for test " + problem.key +
+                          ". Check the string IDs in tests and results_storage_migrations before retrying.");
+        }
+        state = "unverified";
+      }
+    }
+    print(state);
+  '
 }
 
 # This release keeps metadata and files in the backend's embedded store. An
@@ -609,7 +568,7 @@ Error: this installation's metadata and files are still in MongoDB, and this
 release no longer runs on MongoDB. Move them once, which also starts the new
 release:
 
-  ${2:-./migrate-to-sqlite.sh}
+  ${2:-./scripts/migrate-to-sqlite.sh}
 
 Nothing was changed.
 TEXT
@@ -635,101 +594,21 @@ bt_configure_timescaledb() {
   fi
   TIMESCALEDB_ENABLED="$enabled"
   export TIMESCALEDB_ENABLED
-
-  if [ "$enabled" = true ]; then
-    case "${POSTGRES_PASSWORD:-}" in
-      ''|CHANGE_ME)
-        POSTGRES_PASSWORD=$(openssl rand -hex 24 2>/dev/null) || {
-          echo "Error: openssl is required to generate the PostgreSQL password" >&2
-          return 1
-        }
-        if [ "$persist" = true ] && [ -f "$config_file" ]; then
-          bt_set_env_value "$config_file" POSTGRES_PASSWORD "$POSTGRES_PASSWORD"
-        fi
-        export POSTGRES_PASSWORD
-        ;;
-    esac
-    if ! bt_profile_contains "${COMPOSE_PROFILES:-}" timescaledb; then
-      COMPOSE_PROFILES="$(bt_append_profile "${COMPOSE_PROFILES:-}" timescaledb)"
-      if [ "$persist" = true ] && [ -f "$config_file" ]; then
-        bt_set_env_value "$config_file" COMPOSE_PROFILES "$COMPOSE_PROFILES"
-      fi
-    fi
-  elif bt_profile_contains "${COMPOSE_PROFILES:-}" timescaledb; then
-    COMPOSE_PROFILES="$(bt_remove_profile "${COMPOSE_PROFILES:-}" timescaledb)"
-    if [ "$persist" = true ] && [ -f "$config_file" ]; then
-      bt_set_env_value "$config_file" COMPOSE_PROFILES "$COMPOSE_PROFILES"
-    fi
-  fi
-  export COMPOSE_PROFILES
 }
 
-bt_configure_grafana_profile() {
-  local config_file="${1:-config.env}"
-  local persist="${2:-true}"
-  local grafana_enabled=false
-
-  if bt_env_truthy GRAFANA_ENABLED "${GRAFANA_ENABLED:-false}"; then
-    grafana_enabled=true
-    # The bundled Grafana only reads TimescaleDB.
-    if ! bt_timescaledb_enabled; then
-      echo "Warning: GRAFANA_ENABLED=true is ignored because TIMESCALEDB_ENABLED=false; the local Grafana only reads TimescaleDB." >&2
-      grafana_enabled=false
-    fi
+# Only called after the embedded store gate. Keep old data volumes intact.
+bt_retire_legacy_profiles() {
+  local profiles="${COMPOSE_PROFILES:-}" profile
+  for profile in timescaledb grafana; do
+    profiles="$(bt_remove_profile "$profiles" "$profile")"
+  done
+  if [ "$profiles" != "${COMPOSE_PROFILES:-}" ]; then
+    export COMPOSE_PROFILES="$profiles"
+    bt_set_env_value "$1" COMPOSE_PROFILES "$profiles"
   fi
-
-  if [ "$grafana_enabled" = true ]; then
-    case "${GRAFANA_ADMIN_PASSWORD:-}" in
-      ''|CHANGE_ME)
-        echo "Error: GRAFANA_ENABLED=true requires GRAFANA_ADMIN_PASSWORD" >&2
-        return 1
-        ;;
-    esac
-    bt_configure_grafana_ip_allowlist || return 1
-
-    GRAFANA_MONITORING_DB_USER="${GRAFANA_MONITORING_DB_USER:-graf_breaktest_monitoring_ro}"
-    case "${GRAFANA_MONITORING_DB_PASSWORD:-}" in
-      ''|CHANGE_ME)
-        GRAFANA_MONITORING_DB_PASSWORD=$(bt_generate_grafana_db_password) || return 1
-        if [ "$persist" = true ] && [ -f "$config_file" ]; then
-          bt_set_env_value "$config_file" GRAFANA_MONITORING_DB_USER "$GRAFANA_MONITORING_DB_USER"
-          bt_set_env_value "$config_file" GRAFANA_MONITORING_DB_PASSWORD "$GRAFANA_MONITORING_DB_PASSWORD"
-        fi
-        echo "Generated Grafana read-only database credentials in $config_file" >&2
-        ;;
-    esac
-    export GRAFANA_MONITORING_DB_USER GRAFANA_MONITORING_DB_PASSWORD
-
-    if [ "${BREAKTEST_TLS_MODE:-disabled}" = "external" ]; then
-      if [ -z "${TRAEFIK_TRUSTED_PROXY_IPS:-}" ]; then
-        echo "Error: external TLS with Grafana requires TRAEFIK_TRUSTED_PROXY_IPS for trusted X-Forwarded-For handling" >&2
-        return 1
-      fi
-      TRAEFIK_TRUSTED_PROXY_IPS=$(bt_normalize_ip_ranges "$TRAEFIK_TRUSTED_PROXY_IPS" TRAEFIK_TRUSTED_PROXY_IPS) || return 1
-      TRAEFIK_GRAFANA_IP_STRATEGY_DEPTH=1
-    else
-      TRAEFIK_GRAFANA_IP_STRATEGY_DEPTH=0
-    fi
-    export TRAEFIK_TRUSTED_PROXY_IPS TRAEFIK_GRAFANA_IP_STRATEGY_DEPTH
-
-    if ! bt_profile_contains "${COMPOSE_PROFILES:-}" "grafana"; then
-      COMPOSE_PROFILES="$(bt_append_profile "${COMPOSE_PROFILES:-}" "grafana")"
-      if [ "$persist" = true ] && [ -f "$config_file" ]; then
-        bt_set_env_value "$config_file" COMPOSE_PROFILES "$COMPOSE_PROFILES"
-      fi
-    fi
-  else
-    TRAEFIK_GRAFANA_IP_ALLOWLIST="${TRAEFIK_GRAFANA_IP_ALLOWLIST:-127.0.0.1/32,::1/128}"
-    TRAEFIK_GRAFANA_IP_STRATEGY_DEPTH=0
-    export TRAEFIK_GRAFANA_IP_ALLOWLIST TRAEFIK_GRAFANA_IP_STRATEGY_DEPTH
-    if bt_profile_contains "${COMPOSE_PROFILES:-}" "grafana"; then
-      COMPOSE_PROFILES="$(bt_remove_profile "${COMPOSE_PROFILES:-}" "grafana")"
-      if [ "$persist" = true ] && [ -f "$config_file" ]; then
-        bt_set_env_value "$config_file" COMPOSE_PROFILES "$COMPOSE_PROFILES"
-      fi
-    fi
+  if grep -q '^TIMESCALEDB_ENABLED=' "$1"; then
+    bt_set_env_value "$1" TIMESCALEDB_ENABLED false
   fi
-  export COMPOSE_PROFILES
 }
 
 bt_docker_socket_candidates() {
@@ -769,7 +648,6 @@ bt_apply_image_version_overrides() {
 
   export BREAKTEST_BACKEND_VERSION="${BREAKTEST_BACKEND_VERSION:-$version}"
   export BREAKTEST_FRONTEND_VERSION="${BREAKTEST_FRONTEND_VERSION:-$version}"
-  export BREAKTEST_PG_PROXY_VERSION="${BREAKTEST_PG_PROXY_VERSION:-$version}"
   export BREAKTEST_AI_ASSISTANT_VERSION="${BREAKTEST_AI_ASSISTANT_VERSION:-$version}"
   export BREAKTEST_LOADGENERATOR_VERSION="${BREAKTEST_LOADGENERATOR_VERSION:-$version}"
   export BREAKTEST_DB_VERSION="${BREAKTEST_DB_VERSION:-$version}"
@@ -777,34 +655,13 @@ bt_apply_image_version_overrides() {
   if grep -q '^BREAKTEST_VERSION=..*' "$config_file"; then
     export BREAKTEST_BACKEND_VERSION="$version"
     export BREAKTEST_FRONTEND_VERSION="$version"
-    export BREAKTEST_PG_PROXY_VERSION="$version"
     export BREAKTEST_AI_ASSISTANT_VERSION="$version"
     export BREAKTEST_LOADGENERATOR_VERSION="$version"
     export BREAKTEST_DB_VERSION="$version"
   fi
-  export BREAKTEST_DB_MIGRATION_REPOSITORY
-  BREAKTEST_DB_MIGRATION_REPOSITORY=$(bt_db_migration_repository "$BREAKTEST_DB_VERSION")
 }
 
-# Releases up to 26.12.1 shipped the results copier's runtime in the
-# breaktest-db image itself; later releases publish breaktest-db-migration.
-# A rollback to such a release must keep using the image it published. Only
-# release versions are matched: candidates (26.12.0-rc.N) and other tags are
-# built from the current source and publish the migration image.
-bt_db_migration_repository() {
-  local version="${1:-}" year month patch
-  if [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-    year=$((10#${BASH_REMATCH[1]})) month=$((10#${BASH_REMATCH[2]})) patch=$((10#${BASH_REMATCH[3]}))
-    if (( year < 26 || (year == 26 && (month < 12 || (month == 12 && patch <= 1))) )); then
-      printf 'breaktest-db'
-      return 0
-    fi
-  fi
-  printf 'breaktest-db-migration'
-}
-
-# Only the load generator image is used to probe. The probe runs a shell
-# inside the image, and an arbitrary local image may have no shell at all.
+# The socket probe requires the load generator image, which includes a shell.
 bt_loadgenerator_probe_image() {
   local registry="${BREAKTEST_IMAGE_REGISTRY:-breakingit}"
   local version="${BREAKTEST_LOADGENERATOR_VERSION:-${BREAKTEST_VERSION:-}}"

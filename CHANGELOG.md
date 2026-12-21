@@ -2,6 +2,25 @@
 
 Historical releases before this release history was introduced may not have notes.
 
+## 26.12.9 — 2026-12-21
+
+### Before upgrading
+
+- Finish active tests, back up your installation and **pause synthetic monitors**. Run `./upgrade.sh` with the original Compose project name. Upgrade remote generators to the matching release and reconnect them with synthetic monitoring enabled before resuming monitors. The scenario editor flags incompatible generators.
+- **Backups are local only.** If you used Hetzner uploads, arrange and verify separate off-site transfers before upgrading. Back up any remaining TimescaleDB and Grafana data separately. `./full_backup.sh` needs Python 3 and a seekable filesystem at `BACKUP_PATH`. It writes one verified archive containing configuration, the embedded store, files and BreakTest DB results.
+
+### Storage and maintenance
+
+- BreakTest now uses SQLite for application data and files, and BreakTest DB for results and monitoring. MongoDB, TimescaleDB and pg-proxy are retired from normal operation. Keep your existing results volume and admin token.
+- Legacy installations should follow the [migration guide](https://github.com/Breaking-IT/breaktest-selfhost#move-from-mongodb-to-the-embedded-store). If results still need copying, the upgrade may start v26.12.3 and pause. Have Git, tar and the release images available, remove any `BREAKTEST_VERSION` override and rerun `./upgrade.sh` after the copy completes.
+- To list older sealed runs eligible for compaction, run `./scripts/compact-results.sh`. Stop all writers and the DB before using `--apply`. The tool creates an offline backup before compaction. Restart the stack manually afterward.
+
+### Charts and test execution
+
+- Live dashboards, reports and comparisons now use SVG charts. Scroll normally over a chart and drag a rectangle to zoom within the current view.
+- Includes BreakTest CLI 0.2.0 and BreakTest DB 0.4.0. Live response times retain the previous averaging behavior for intervals longer than one second.
+- With `BREAKTEST_DB_LANES=auto`, BreakTest runs use four writer lanes when every selected generator supports adaptive writing and one otherwise. For a custom k6 binary, supply its matching `${K6_BINARY}-breaktest-db-v1.sha256` file.
+
 ## 26.12.8 — 2026-12-18
 
 ### Run tests from your own network

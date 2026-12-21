@@ -8,24 +8,55 @@ This repository contains the public deployment bundle for running BreakTest from
 > commits or pull requests against this repository will be overwritten by the
 > next release — please report issues to BreakTest support instead.
 
+## Upgrade external load generators
+
+Pause synthetic monitors before upgrading the controller. Upgrade remote and
+external generators to the matching release, reconnect them with synthetic
+monitoring enabled, then resume monitors. The controller checks for
+`breaktest-db-sm-v1` before dispatch. Older generators, including v26.12.7,
+cannot read the new monitoring payload. The scenario editor marks them as
+requiring an upgrade and the backend logs a dispatch error.
+
+## One-time maintenance
+
+Fresh installations can skip the [scripts directory](scripts/). The bundle
+includes these tools so older installations have the matching versions.
+Run these commands from the installation directory only when needed.
+
+| When to use it | Command |
+| --- | --- |
+| Move an existing MongoDB installation to the embedded store | `./scripts/migrate-to-sqlite.sh --help` |
+| Preview compaction of saved runs from before BreakTest DB 0.3.0 | `./scripts/compact-results.sh` |
+
 ## Move from MongoDB to the embedded store
 
-From this release the backend keeps metadata and files in an embedded store in
-the `backend_data` volume; MongoDB is no longer part of BreakTest. New
-installations start on it. An installation created before it moves once:
+Run `./upgrade.sh` from the installation directory. Use the same
+`--project-name` as before. Take a full backup first and finish active tests.
+For unattended upgrades, `--yes` confirms the restarts and migration.
 
-```bash
-./migrate-to-sqlite.sh
-```
-
-The script updates this bundle, pulls the new images, checks that MongoDB is
-reachable, that every TimescaleDB result has been copied to BreakTest DB and
-that there is enough disk space, then stops BreakTest, writes a MongoDB backup
-to `backups/mongodb-before-sqlite-<time>.archive.gz`, copies everything to the
-embedded store, stops MongoDB, sets `BREAKTEST_STORE=sqlite` in `config.env`
-and starts the new release. Downtime is the time of the backup and the copy.
-`./start.sh` and `./upgrade.sh` refuse an installation that has not moved, and
-change nothing.
+1. If MongoDB and TimescaleDB are still in use, the launcher checks the
+   results copy. If the copier is missing and the copy is incomplete, it
+   starts the last MongoDB release (v26.12.3) using the existing volumes.
+   The launcher uses the pinned public bundle commit from local Git history
+   or fetches it from GitHub. Install Git and tar and remove any
+   `BREAKTEST_VERSION` override first. If GitHub is unreachable, make sure
+   `git cat-file -e 8b2c042b280cac763b3bf0e7170710e5737e5467^{commit}` succeeds
+   in the installation checkout before starting. The release images must
+   also be available to Docker.
+2. While the copy is pending, the command exits nonzero and leaves the
+   intermediate release running. Check **Customers** and the results-migration
+   logs. Resolve skipped tests, empty sources and customers switched back to
+   TimescaleDB before continuing. If verification reports an invalid customer
+   ID, check the named mapping or test against its original customer and
+   verified migration record. Both must reference the same customer using
+   lowercase hexadecimal strings. Do not delete records to bypass verification.
+   Run `./upgrade.sh` again when ready.
+3. Once results are ready, or on MongoDB installations without TimescaleDB,
+   `upgrade.sh` runs `migrate-to-sqlite.sh`. It checks free space, stops the
+   application, backs up MongoDB under `BACKUP_PATH`, copies metadata and files
+   to SQLite in `backend_data`, and starts the current release. It sets
+   `BREAKTEST_STORE=sqlite` and disables the old TimescaleDB stack.
+   Future upgrades skip these migration steps.
 
 If a step fails before the switch, MongoDB is unchanged and the script prints
 how to start the previous release again. The MongoDB volume is kept; the
@@ -44,88 +75,15 @@ A new installation runs Traefik, the frontend, the backend, BreakTest
 DB and the local load generator. Test results and synthetic monitoring are
 stored in BreakTest DB, which is always enabled (`BREAKTEST_DB_ENABLED=true`).
 
-The server and migration images use the same `BREAKTEST_DB_VERSION`.
+The upgrade bridge uses its pinned migration image.
 `BREAKTEST_DB_SOURCE_VERSION` in version.env identifies the upstream release tag for
-the published pair. No source checkout is needed. Keep the existing results
+the current server. No source checkout is needed. Keep the existing results
 volume and admin token on upgrade. The source change itself requires no
 conversion of BreakTest DB results.
 
-TimescaleDB, pg-proxy and the local Grafana are only used by installations that
-already ran them. They are controlled by `TIMESCALEDB_ENABLED`:
-
-- `./install.sh` writes `TIMESCALEDB_ENABLED=false`; these services are not
-  started and no PostgreSQL, pg-proxy or Grafana settings are written.
-- An existing `config.env` without the setting keeps TimescaleDB when it has a
-  `POSTGRES_PASSWORD`: `./start.sh` and `./upgrade.sh` write
-  `TIMESCALEDB_ENABLED=true` and add the `timescaledb` Compose profile, so the
-  services keep running while the backend copies their data to BreakTest DB.
-- Grafana is only started with `TIMESCALEDB_ENABLED=true`; with TimescaleDB
-  disabled, `GRAFANA_ENABLED=true` is ignored with a warning.
-
-### Automatic copy to BreakTest DB
-
-With TimescaleDB enabled, the `results-migration` service copies the existing
-data to BreakTest DB in the background. No command is needed. For each customer
-it:
-
-1. switches the customer to BreakTest DB, so new tests are stored there. Every
-   customer is switched once, before any history is copied; a customer an
-   administrator switches back afterwards stays on TimescaleDB;
-2. copies every finished test, verifies it row by row and then reads it from
-   BreakTest DB. Until then the test keeps reading TimescaleDB;
-3. moves Synthetic Monitoring. New runs are held back while the history is
-   copied. Customers with active monitors switch in the last minutes of an hour:
-   their monitors pause until the finished hours are copied, then resume on
-   BreakTest DB. When a run continues past the hour, the next attempt pauses
-   10 minutes earlier (at most 30 minutes before the hour). One pause lasts at
-   most `MIGRATION_MONITORING_PAUSE_LIMIT_SECONDS` (default 3600), waiting for
-   runs and copying together. After four attempts that did not fit, the switch
-   is tried once a day and the Customers page shows why; shorter monitors,
-   disabling long ones for an hour, or a higher limit let it finish. The pause
-   is a lease the service renews, never past that limit: if the service stops,
-   monitors resume within five minutes.
-
-TimescaleDB is only read. The copy resumes after a restart. The disk reserve is
-5% of the BreakTest DB disk, at least 5 GiB: a test copy starts only with twice
-the reserve free, and stops (to retry later) as soon as free space falls below
-the reserve, so live tests keep room. A test that changed while it was copied is
-retried within minutes; a test refused for a reason in its data is retried by
-the next release and keeps reading TimescaleDB. One such refusal is repaired by
-the backend, hourly while TimescaleDB runs: a test whose raw samples outnumber
-its summary, because finalizations before 26.11 left out the samples of its
-first second. The backend summarizes it again from its samples, keeping its log
-summary and SLO verdict, and the copy's next pass takes it. After a pass the service checks hourly for tests
-that were still running. SuperAdmins see the progress, and any test that was not
-copied with the reason, on the Customers page. A customer shows *Needs
-attention* while a finished test cannot be copied (its results are only in
-TimescaleDB), so do not turn TimescaleDB off then. Work files are kept in
-`.results-migration` under the BreakTest DB data path, removed after each
-verified test, and left out of `full_backup.sh`. After a restart the service
-first removes what an interrupted copy left: its work files, bundles it was
-publishing and monitoring segments it had not published.
-
-### Turning TimescaleDB off
-
-When the copy has finished for every customer (the Customers page says *Done*),
-the next `./start.sh` run in a terminal asks once whether to stop running
-TimescaleDB, pg-proxy and Grafana. Answering yes sets `TIMESCALEDB_ENABLED=false`
-in `config.env`, removes those containers and the copy service, and restarts
-BreakTest without them: the installation is migrated. Answering no sets
-`TIMESCALEDB_RETIREMENT_DECLINED=true` and it is not asked again; setting
-`TIMESCALEDB_ENABLED=false` yourself works at any time. An unattended start
-(upgrade, systemd) never waits for an answer and only prints how to do it. While
-any customer still needs attention, nothing is asked, because some results are
-only in TimescaleDB.
-
-Nothing is deleted. The TimescaleDB data stays in the `<project>_timescaledb_data`
-volume (or `POSTGRES_DATA_PATH`), and `TIMESCALEDB_ENABLED=true` brings it back.
-Remove it yourself, after a backup, once you no longer need it.
-
-After TimescaleDB is turned off (`TIMESCALEDB_ENABLED=false`), copied tests are
-read, backed up, cleared by retention and deleted from their BreakTest DB copy.
-Restoring a backup of a copied test makes the restored data the test's own.
-Clearing raw requests or errors of a copied test, by hand or by retention, clears
-them in TimescaleDB and in the copy.
+The embedded SQLite store and encrypted files live in the backend data
+volume. Only the upgrade process starts legacy database services. It leaves
+the source volumes and any existing host data directories in place.
 
 ## Install
 
@@ -161,30 +119,30 @@ The configured timezone controls service logs and the
 daily retention cleanup schedule (03:00 in that timezone). Dates in the web
 interface are rendered in each viewer's browser timezone.
 
-Full backups are written to `BACKUP_PATH`. Each archive includes `config.env`
-alongside MongoDB, BreakTest DB and, on installations that still run them,
-PostgreSQL and Grafana data so restore has the matching secrets. With
-`TIMESCALEDB_ENABLED=false` the backup logs that it skips PostgreSQL and backs
-up everything else. Otherwise a stopped TimescaleDB fails the backup: it may
-still hold results that are not copied yet. Fresh generated configurations keep the two newest timestamped
-archives with `LOCAL_BACKUP_RETENTION_COUNT=2`; an older `config.env` without
-that key keeps all existing archives on its first run. For Hetzner Storage Box,
-`BACKUP_INSTALLATION_NAME` is optional for backward compatibility: leaving it
-empty preserves the old remote directory, while setting a unique name stores
-new backups below that name.
-Run a backup from the bundle directory with `./full_backup.sh`. Manual backups
-should run in a durable shell or service session: interrupting the command
-aborts the backup and terminates only the database dump sessions owned by that
-run. `MAX_PARALLEL` controls concurrent PostgreSQL dumps, while
-`BACKUP_DISK_HEADROOM_GB` adds free-space headroom to the preflight check.
-The backup contains `config.env`, the backend's embedded store
-(`backend_store.tar`) and the BreakTest DB results volume
-(`breaktest_db_data.tar`), plus the TimescaleDB databases and Grafana while
-TimescaleDB is enabled. With `TIMESCALEDB_ENABLED=false` they are skipped, even
-when their data is still on disk. Restore the BreakTest DB results with
-`./restore_breaktest_db.sh backups/full_backup_<timestamp>.tar` and the store
-with `./restore_backend_store.sh` from the same archive; existing results are
-never overwritten.
+## Full backups
+
+Run `./full_backup.sh` from the bundle directory in a durable session. The
+host needs Python 3 and a seekable filesystem at `BACKUP_PATH`. The script
+streams each component directly into one private `.tar.partial` file and
+publishes the timestamped tar and latest link after validation.
+
+Each archive contains `config.env` (including secrets), the embedded SQLite
+store and files (`backend_store.tar`), and BreakTest DB results
+(`breaktest_db_data.tar`).
+
+Plan for one new archive alongside retained backups and any temporary space
+used by the database snapshot. The script checks available space against the
+estimated results size plus `BACKUP_DISK_HEADROOM_GB` before and after writing
+metadata. Fresh installations keep the two newest archives with
+`LOCAL_BACKUP_RETENTION_COUNT=2`. Omitting the setting disables pruning.
+
+If you previously enabled Hetzner uploads, schedule off-site transfers separately
+before upgrading. Remove the old storage settings and revoke the host's storage
+access once the replacement is verified.
+
+Restore results with `./restore_breaktest_db.sh backups/full_backup_<timestamp>.tar`
+and the embedded store with `./restore_backend_store.sh` from the same archive.
+Existing results are never overwritten.
 
 ## Public URL and TLS
 
@@ -221,71 +179,6 @@ Then start:
 ./start.sh
 ```
 
-## TimescaleDB configuration
-
-This section only applies with `TIMESCALEDB_ENABLED=true`.
-Set database tuning values in `config.env`, then run `./start.sh` to recreate
-services whose Compose configuration changed. A plain container restart does
-not apply a changed Compose command. Schedule this outside active tests because
-recreating TimescaleDB interrupts database connections.
-
-The self-host bundle now passes `POSTGRES_MAX_WAL_SIZE`, `POSTGRES_WAL_LEVEL`,
-`POSTGRES_MAX_WAL_SENDERS`, `TIMESCALEDB_ENABLE_DIRECT_COMPRESS_COPY`,
-`TIMESCALEDB_ENABLE_IN_MEMORY_RECOMPRESSION`, and
-`TIMESCALEDB_ENABLE_DIRECT_COMPRESS_ON_CAGG_REFRESH` to PostgreSQL. Older bundles
-ignored these keys even when they were present in `config.env`.
-
-For compression parity with the original source deployment's sample configuration:
-
-```env
-TIMESCALEDB_ENABLE_DIRECT_COMPRESS_COPY=true
-TIMESCALEDB_ENABLE_IN_MEMORY_RECOMPRESSION=true
-TIMESCALEDB_ENABLE_DIRECT_COMPRESS_ON_CAGG_REFRESH=true
-POSTGRES_MAX_WAL_SIZE=2GB
-```
-
-Direct COPY compression affects eligible new writes; it does not retroactively
-compress all existing data. Direct COPY and aggregate-refresh compression now
-default to enabled in both deployments, matching the source sample configuration.
-Existing explicit `false` values remain effective; change them to `true` to
-use compression. Set either flag to `false` to disable that feature.
-
-WAL settings are independently configurable. Self-host defaults are
-`POSTGRES_WAL_LEVEL=minimal` and `POSTGRES_MAX_WAL_SENDERS=0`, matching the
-original source deployment. Use this pair only when replication and
-point-in-time recovery are not required. Changing `wal_level` to `minimal`
-requires `max_wal_senders=0` and affects backup/recovery capabilities.
-With `minimal` and non-zero senders, PostgreSQL refuses to start. Both
-`start.sh` and `upgrade.sh` reject this combination before recreating services.
-Existing explicit values are preserved; set `replica` or `logical` explicitly
-when replication/PITR is required. WAL is
-still generated for ordinary writes to existing tables with `minimal`.
-`POSTGRES_MAX_WAL_SIZE` now defaults explicitly to `1GB`; preserve an existing
-custom or image-tuned value in `config.env` if needed.
-
-Check effective settings in the affected customer database after recreation:
-
-```sql
-SHOW timescaledb.enable_direct_compress_copy;
-SHOW timescaledb.enable_in_memory_recompression;
-SHOW timescaledb.enable_direct_compress_on_cagg_refresh;
-SHOW wal_level;
-SHOW max_wal_senders;
-SHOW max_wal_size;
-```
-
-Matching these six settings does not reproduce source-deployment performance
-by itself. Fresh self-host and source samples still differ in worker processes
-(64 vs 128), parallel workers (16 vs 24), TimescaleDB background workers (32 vs
-96), and `work_mem` (64MB vs 128MB). These are intentional sizing differences;
-compare effective settings on both servers and explicitly match the benchmark's
-resource configuration, which may also differ from either sample.
-
-Existing `config.env` files are not rewritten by this change. Previously ignored
-values in them now take effect; inspect those values before applying the updated
-bundle. Database/role overrides and persisted PostgreSQL configuration should
-also be considered when comparing deployments.
-
 ## Images and Versions
 
 The compose file pulls BreakTest runtime images from Docker Hub:
@@ -295,7 +188,6 @@ breakingit/breaktest-backend:${BREAKTEST_BACKEND_VERSION}
 breakingit/breaktest-frontend:${BREAKTEST_FRONTEND_VERSION}
 breakingit/breaktest-ai-assistant:${BREAKTEST_AI_ASSISTANT_VERSION}
 breakingit/breaktest-loadgenerator:${BREAKTEST_LOADGENERATOR_VERSION}
-breakingit/breaktest-pg-proxy:${BREAKTEST_PG_PROXY_VERSION}
 ```
 
 The bundle release version is pinned in `BREAKTEST_VERSION`. Each image also
@@ -437,38 +329,6 @@ The guided installer always keeps the local generator private to the default
 customer. Service-provider deployments can change these advanced settings in
 `config.env` after installation.
 
-## Grafana
-
-The local Grafana reads TimescaleDB and is only available with
-`TIMESCALEDB_ENABLED=true`. It is disabled by default. To enable it, set:
-
-```env
-GRAFANA_ENABLED=true
-GRAFANA_ADMIN_PASSWORD=choose-a-strong-password
-GRAFANA_IP_ALLOWLIST=127.0.0.1/32,::1/128,203.0.113.10/32
-```
-
-`./start.sh` adds the `grafana` Compose profile, serves Grafana at
-`/grafana` on the public URL, provisions the BreakTest System Monitoring
-dashboard and a Timescale datasource for `breaktest_monitoring`, and generates
-credentials for the dedicated `graf_breaktest_monitoring_ro` database role.
-Sign in as `admin` with `GRAFANA_ADMIN_PASSWORD`.
-Traefik only accepts Grafana traffic from `GRAFANA_IP_ALLOWLIST`
-(localhost only by default). Bare IPs are expanded to `/32` or `/128`.
-Grafana state is stored in the `grafana_data` Docker volume.
-
-When `BREAKTEST_TLS_MODE=external`, also configure the IP or network of the
-upstream reverse proxy:
-
-```env
-TRAEFIK_TRUSTED_PROXY_IPS=10.0.0.10/32
-```
-
-The proxy must send `X-Forwarded-For` with the real client address. BreakTest
-trusts that header only when the request comes from `TRAEFIK_TRUSTED_PROXY_IPS`;
-the Grafana allowlist then checks the forwarded client address. Never set this
-to an unrestricted range such as `0.0.0.0/0`.
-
 ## AI Assistant
 
 The AI assistant is disabled by the guided installer. To select an inference
@@ -523,6 +383,51 @@ Set a static Docker Compose project name in `config.env` to isolate containers a
 BREAKTEST_COMPOSE_PROJECT_NAME=breaktest-selfhost-test
 ```
 
+### Compact older saved runs
+
+BreakTest DB 0.3.0 already compacts new runs when they finish. To list existing
+sealed runs and legacy lock files without modifying storage, run
+`./scripts/compact-results.sh` on the Docker host. For a custom Compose project, pass
+`--container NAME` with its DB container name. The default is
+`breaktest-breaktest-db-1`.
+
+Schedule downtime. Finish active tests, suspend scheduled work and stop external
+writers. Keep other readers, backups and migrations off this storage throughout.
+Use the same installation directory and Docker context as the running stack.
+Stop the containers without removing them so the script can reuse the DB image
+and /data mount.
+
+```bash
+./stop.sh
+./scripts/compact-results.sh --apply
+./start.sh --no-pull
+```
+
+Check each command before continuing. The script never starts services. If it
+exits with an error, inspect the output before restarting. It returns nonzero
+for failed runs, even if other runs succeeded. Rerunning checks all runs again
+and leaves already compact runs unchanged.
+
+Online backups omit monitoring sweep locks. If a restored monitoring catalog
+is missing its empty `.sweep.lock`, the dry run reports it and `--apply`
+creates it as UID/GID 1000 so the offline backup can open it. These files
+remain in place if backup fails. Existing sweep locks are never overwritten.
+
+Before repairing run locks or compacting runs, the script creates a private, uncompressed
+offline DB archive under `./backups` and checks its tar listing. Use
+`--backup-dir /path/on/another/disk` for a different location outside the DB
+mount. Allow room for the archive, a new checkpoint manifest and a full read
+of every run. Storage must support hard links and atomic directory exchange.
+The archive covers BreakTest DB only. Keep your regular full installation
+backups too.
+
+For sealed runs, the script repairs empty, single-link root-owned publication
+locks and the shared maintenance lock when needed. It runs the native compact
+command as UID/GID 1000, one run at a time. Savings refer to checkpoint bytes.
+Keep the backup until you have checked historical charts, totals and coverage.
+
+### Storage and reset
+
 Removing the self-host directory does not remove Docker named volumes. For a
 deliberate, destructive fresh reset, stop the stack and remove its project
 volumes explicitly (after taking any needed backups):
@@ -532,18 +437,6 @@ volumes explicitly (after taking any needed backups):
 docker compose --env-file version.env --env-file config.env \
   -f docker-compose.yaml -p "${BREAKTEST_COMPOSE_PROJECT_NAME:-breaktest}" down -v
 ```
-
-With `TIMESCALEDB_ENABLED=true`, TimescaleDB uses the project-scoped Docker volume by default. To store its
-database on a dedicated host disk, configure an absolute path in `config.env`:
-
-```env
-POSTGRES_DATA_PATH=/data/timescaledb
-```
-
-Both `start.sh` and `upgrade.sh` preserve this setting and validate/create the
-directory before starting TimescaleDB. Stop the stack before changing this
-setting on an existing installation; changing it selects a different
-PostgreSQL data directory and does not copy data automatically.
 
 Then start an isolated local test stack with its own Docker volumes:
 
@@ -642,10 +535,6 @@ The check never installs updates automatically.
 The release pipeline publishes `breakingit/breaktest-db` for Linux amd64 and
 arm64 alongside the other images. `version.env` pins `BREAKTEST_DB_VERSION`;
 the standard global `BREAKTEST_VERSION` override also applies to this image.
-The `results-migration` service of an installation with TimescaleDB uses
-`breakingit/breaktest-db-migration` at the same version; an installation that
-loads images by hand needs it only while TimescaleDB is enabled.
-Use a bundle released with BreakTest DB support; older releases do not have this image.
 
 BreakTest DB is required on every self-host installation. `./start.sh` and
 `./upgrade.sh` set `BREAKTEST_DB_ENABLED=true` in `config.env`, also when it was
@@ -656,24 +545,21 @@ The scripts add the `breaktest-db` profile before pulling images and
 generate/persist an admin token if missing. The backend and the local load generator use the internal service
 URL; remote load generators automatically write through `BREAKTEST_PUBLIC_URL` and
 Traefik. Synthetic monitoring writes (`/ingest/batch` and `/upsert/*` with a
-`Bearer smdb.` credential) are also routed to BreakTest DB by Traefik, so they do
-not need pg-proxy. Set `BREAKTEST_DB_INGEST_URL` only
+`Bearer smdb.` credential) also go directly to BreakTest DB. Set `BREAKTEST_DB_INGEST_URL` only
 to send every generator to another origin. Only producer POST routes are exposed;
 administration/query endpoints remain inside the Docker network.
 
-One ordered ingestion lane per generator is used by default to avoid multiplying
-watermark traffic for distributed fleets. Extra lanes can help individual
-generators with upload throughput constraints; benchmark before increasing them.
-`BREAKTEST_DB_LANES` is an optional tuning override (1–4), not a required setting.
+With `BREAKTEST_DB_LANES=auto` (the default), a managed Rust run reserves
+four source tokens per generator when every selected generator advertises the
+adaptive writer. Each CLI selects the active width from CPU availability and
+queued bytes. Other runs reserve one source per generator. Set
+`BREAKTEST_DB_LANES` to 1–4 to override the reservation. A smaller reservation
+limits the writer and reduces watermark traffic.
 
 The `breaktest_results` named volume stores portable results; the backend mounts it
 read-only for results/backup and separately for restore. Do not remove this volume
 when stopping/upgrading. The ordinary load-generator image now includes the BreakTest DB
-k6 writer and the BreakTest/JMeter-fork listener, alongside TimescaleDB support.
-After upgrading existing generators, choose the customer storage setting in the UI.
-
-On installations that still run TimescaleDB, the backend copies the existing
-TimescaleDB data to BreakTest DB in the background.
+k6 writer and the BreakTest/JMeter-fork listener.
 
 ## Native Rust backend
 
@@ -695,15 +581,6 @@ this version. The backend refuses to start on an older database and says so.
 identity to retain access to existing backup/results files without changing their ownership.
 You can configure a non-root identity after granting it access to those shared directories.
 Historical repair scripts remain offline utilities.
-
-## Copy existing customer results to BreakTest DB
-
-Use `./migrate_customer.sh plan --customer CUSTOMER_ID`, followed by
-`./migrate_customer.sh copy --customer CUSTOMER_ID --test TEST_ID` to validate one
-completed test before copying the customer. The wrapper uses the running deployment's
-configuration and storage volume. It leaves TimescaleDB intact and enables verified
-copies through the customer's Results storage setting.
-See [migration requirements, commands and rollback](migration/README.md).
 
 ### Store BreakTest DB on a separate disk
 

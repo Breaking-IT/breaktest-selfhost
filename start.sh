@@ -139,12 +139,6 @@ wait_for_required_services() {
   local deadline=$((SECONDS + timeout_seconds))
   local service container health all_ready
   local services=(breaktest-db traefik backend frontend)
-  if bt_timescaledb_enabled; then
-    services+=(timescaledb pg-proxy)
-  fi
-  if profile_contains "${COMPOSE_PROFILES:-}" "grafana"; then
-    services+=(grafana)
-  fi
 
   echo "Waiting for ${services[*]} health checks..."
   while [ "$SECONDS" -lt "$deadline" ]; do
@@ -282,48 +276,15 @@ ensure_config() {
     fi
   fi
 
-  # BreakTest DB is always on; TimescaleDB (with pg-proxy and Grafana) only
-  # for installations that already use it. This also generates
-  # POSTGRES_PASSWORD when TimescaleDB is enabled without one.
   bt_require_breaktest_db config.env
-  bt_configure_timescaledb config.env
-  bt_configure_grafana_profile config.env
+  bt_retire_legacy_profiles config.env
 
   mkdir -p backups
 }
 
-prepare_postgres_data_path() {
-  local data_path="${POSTGRES_DATA_PATH:-}"
-  if [ -z "$data_path" ]; then
-    return
-  fi
-  case "$data_path" in
-    /*) ;;
-    *)
-      echo "Error: POSTGRES_DATA_PATH must be an absolute host path: $data_path" >&2
-      exit 1
-      ;;
-  esac
-  if [ -e "$data_path" ] && [ ! -d "$data_path" ]; then
-    echo "Error: POSTGRES_DATA_PATH is not a directory: $data_path" >&2
-    exit 1
-  fi
-  if ! mkdir -p -- "$data_path"; then
-    echo "Error: could not create POSTGRES_DATA_PATH: $data_path" >&2
-    exit 1
-  fi
-  echo "TimescaleDB data: bind mount $data_path"
-}
-
 ensure_config
 bt_require_embedded_store config.env
-if bt_timescaledb_enabled; then
-  bt_validate_postgres_wal_settings
-fi
 bt_configure_public_runtime config.env
-if bt_timescaledb_enabled; then
-  prepare_postgres_data_path
-fi
 check_free_disk_space
 
 PROJECT_NAME="${PROJECT_NAME:-${BREAKTEST_COMPOSE_PROJECT_NAME:-breaktest}}"
@@ -375,58 +336,9 @@ else
   wait_for_required_services
 fi
 
-# Every result is in BreakTest DB: migrate-to-sqlite.sh moves an installation
-# only once its copy is done. TimescaleDB, pg-proxy and Grafana are then no
-# longer needed. Asked once, and only in a terminal: the answer is kept in
-# config.env. Nothing is deleted.
-offer_timescaledb_retirement() {
-  bt_timescaledb_enabled || return 0
-  [ -z "$RESTART_SERVICE" ] || return 0
-  if bt_env_truthy TIMESCALEDB_RETIREMENT_DECLINED "${TIMESCALEDB_RETIREMENT_DECLINED:-false}"; then
-    return 0
-  fi
-  local answer=""
-  if [ ! -t 0 ] || [ ! -t 1 ]; then
-    echo "All results are copied to BreakTest DB. Run ./start.sh in a terminal to stop using TimescaleDB, pg-proxy and Grafana, or set TIMESCALEDB_ENABLED=false in config.env."
-    return 0
-  fi
-  echo
-  echo "All results are copied to BreakTest DB."
-  printf 'Stop running TimescaleDB, pg-proxy and Grafana from now on? Their data stays on disk. [Y/n]: '
-  read -r answer || true
-  case "$(printf '%s' "$answer" | tr '[:upper:]' '[:lower:]')" in
-    ''|y|yes) ;;
-    *)
-      bt_set_env_value config.env TIMESCALEDB_RETIREMENT_DECLINED true
-      echo "TimescaleDB stays on. You will not be asked again; set TIMESCALEDB_ENABLED=false in config.env to stop it later."
-      return 0
-      ;;
-  esac
-  bt_set_env_value config.env TIMESCALEDB_ENABLED false
-  TIMESCALEDB_ENABLED=false
-  export TIMESCALEDB_ENABLED
-  bt_configure_timescaledb config.env
-  bt_configure_grafana_profile config.env
-  $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}" --profile breaktest-db --profile timescaledb --profile grafana rm -s -f \
-    timescaledb pg-proxy grafana
-  $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}" "${UP_ARGS[@]}"
-  wait_for_required_services
-  echo "BreakTest now runs without TimescaleDB, pg-proxy and Grafana (TIMESCALEDB_ENABLED=false in config.env)."
-  if [ -z "${POSTGRES_DATA_PATH:-}" ]; then
-    echo "The TimescaleDB data is kept in the Docker volume ${PROJECT_NAME}_timescaledb_data."
-    echo "Once you no longer need it, after a backup: docker volume rm ${PROJECT_NAME}_timescaledb_data"
-  else
-    echo "The TimescaleDB data is kept in ${POSTGRES_DATA_PATH}; remove it yourself once you no longer need it."
-  fi
-}
-
-offer_timescaledb_retirement
 
 if [ "$SHOW_LOGS" = true ]; then
   $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}" logs -f
 else
   $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}" ps
-  if profile_contains "${COMPOSE_PROFILES:-}" "grafana"; then
-    echo "Grafana is available at ${BREAKTEST_PUBLIC_URL%/}/grafana"
-  fi
 fi
