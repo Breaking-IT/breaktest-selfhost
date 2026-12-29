@@ -2,6 +2,25 @@
 
 This repository contains the public deployment bundle for running BreakTest from prepared Docker images. It does not contain application source code.
 
+## Quick start
+
+For a new installation, [check the requirements](#requirements), then run these
+commands from the bundle directory. No license is required.
+
+```bash
+./install.sh
+./start.sh
+```
+
+1. In the [installer](#install), choose the network settings, public URL and
+   timezone. For a local trial, keep the defaults if port 80 is available.
+2. When the services are healthy, open the URL printed by `./start.sh`.
+   Sign in with username `admin` and temporary password `admin`. Choose a
+   new password when prompted.
+3. Select **Create Demo Project**, then **Launch Test**. The local generator
+   runs BenchMart for five minutes and peaks at 250 virtual users. The
+   summary opens automatically. You can reopen it from **Results**.
+
 > **Note:** This repository is a generated release artifact. Its content is
 > maintained in the BreakTest source repository (`deploy/selfhost/`) and
 > published here by the release pipeline, one commit per release. Direct
@@ -13,7 +32,7 @@ This repository contains the public deployment bundle for running BreakTest from
 Pause synthetic monitors before upgrading the controller. Upgrade remote and
 external generators to the matching release, reconnect them with synthetic
 monitoring enabled, then resume monitors. The controller checks for
-`breaktest-db-sm-v1` before dispatch. Older generators, including v26.12.7,
+both `breaktest-db-sm-v1` and `vu-budget-v1` before dispatch. Older generators, including v26.12.7,
 cannot read the new monitoring payload. The scenario editor marks them as
 requiring an upgrade and the backend logs a dispatch error.
 
@@ -67,7 +86,7 @@ script prints the command to delete it once you are satisfied.
 - Docker Engine
 - Docker Compose v2, or `docker-compose`
 - `openssl`
-- Network access to `https://breaktest.io` for pairing and startup validation
+- Optional network access to `https://breaktest.io` for license pairing and validation
 
 ## Services and storage
 
@@ -127,7 +146,7 @@ streams each component directly into one private `.tar.partial` file and
 publishes the timestamped tar and latest link after validation.
 
 Each archive contains `config.env` (including secrets), the embedded SQLite
-store and files (`backend_store.tar`), and BreakTest DB results
+store, files and saved AI and MCP settings (`backend_store.tar`), and BreakTest DB results
 (`breaktest_db_data.tar`).
 
 Plan for one new archive alongside retained backups and any temporary space
@@ -186,7 +205,6 @@ The compose file pulls BreakTest runtime images from Docker Hub:
 ```text
 breakingit/breaktest-backend:${BREAKTEST_BACKEND_VERSION}
 breakingit/breaktest-frontend:${BREAKTEST_FRONTEND_VERSION}
-breakingit/breaktest-ai-assistant:${BREAKTEST_AI_ASSISTANT_VERSION}
 breakingit/breaktest-loadgenerator:${BREAKTEST_LOADGENERATOR_VERSION}
 ```
 
@@ -331,23 +349,9 @@ customer. Service-provider deployments can change these advanced settings in
 
 ## AI Assistant
 
-The AI assistant is disabled by the guided installer. To select an inference
-provider, authenticate, and choose a model, run this from the Selfhost bundle
-directory:
+Sign in as a SuperAdmin and open **Platform → AI Configuration**. Choose a provider, enter its key, select a model and click **Test and save**. The connection applies to chat and automated analysis across the installation. Keep `CREDENTIAL_ENCRYPTION_KEY` stable. Built-in access includes AI. Paid license entitlements and account and customer permissions still apply. Existing Hermes logins are not imported. For custom endpoints, set `AI_ALLOWED_BASE_URLS` to a comma-separated list of exact base URLs in `config.env` before starting the backend.
 
-```bash
-./ai-setup.sh
-```
-
-Hermes presents its provider and model picker inside a one-off AI-assistant
-container. For an OpenAI subscription, choose **OpenAI**, then **OpenAI Codex**;
-Hermes prints an OpenAI device URL and one-time code for login. Provider
-configuration and credentials are stored only in the project-scoped Hermes
-Docker volume. `config.env` contains no OpenAI tokens, provider API keys, or AI
-model selection. The command enables the `ai-assistant` Compose profile and
-starts the stack. Re-run it to change provider/model or re-authenticate.
-
-Backend access also requires a BreakTest license with the AI assistant entitlement enabled.
+To connect your own AI client, open **Platform → AI Configuration → MCP** as a SuperAdmin. Enable MCP and copy the Streamable HTTP server URL. You can also preconfigure the public HTTPS origin using `MCP_PUBLIC_ORIGIN`. OAuth grants access to one project. Results are read-only by default. You can also authorize script access, workload edits and test execution within your role. For personal token access, open **API Tokens → Add New Token → Personal · API and MCP** and supply the token as a bearer credential. Editors and admins can change scripts and scenarios and run tests without confirmation. Delete the token on the same page to revoke it. MCP works even when integrated chat is off.
 
 ## Operations
 
@@ -513,11 +517,19 @@ the public self-host repository with the rest of the bundle.
 - Keep `config.env` private.
 - Back up Docker volumes and the `backups/` directory before upgrades.
 - Support should be tied to official BreakTest images and a valid license.
-# Licensing
 
-Start BreakTest, sign in as the interactive SuperAdmin, and open **Platform → License**. Pair the installation with your breaktest.io account, approve its short code in `/portal`, create or select a license there, then refresh and activate it in BreakTest. Portal credentials and raw license keys are never stored in Selfhost.
+## Licensing
 
-Official Selfhost images contact `https://breaktest.io` at every backend start. If that check fails because of a connection problem or HTTP 5xx response, BreakTest may continue using its last signed license until 72 hours after the last successful license validation, including across restarts. A definitive license-server rejection (for example, an expired, revoked, or unavailable license) clears that grace immediately. The License page remains available while restricted or operating in grace.
+No license is required for setup or testing. Built-in access allows 1,000
+concurrent virtual users across all runs, one performance test at a time,
+three generators per test including cloud generators, and three platform
+accounts including the administrator. Synthetic monitoring allows six starts
+per script in a rolling hour and two concurrent runs. Service-provider mode
+requires a license.
+
+To activate a license, sign in as the interactive SuperAdmin, and open **Platform → License**. Pair the installation with your breaktest.io account, approve its short code in `/portal`, create or select a license there, then refresh and activate it in BreakTest. Portal credentials and raw license keys are never stored in Selfhost.
+
+Paired installations contact `https://breaktest.io` at every backend start. If that check fails because of a connection problem or HTTP 5xx response, BreakTest may continue using its last signed license until 72 hours after the last successful license validation, including across restarts. A definitive license-server rejection (for example, an expired, revoked, or unavailable license) clears that grace immediately. When signed access ends, built-in limits apply again.
 
 ### Release notes in update notifications
 

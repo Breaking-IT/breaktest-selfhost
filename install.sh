@@ -328,7 +328,6 @@ lg_customer_name="Default"
 lg_supports_sm="true"
 
 ai_assistant_enabled="false"
-hermes_api_key=$(random_hex 32)
 
 section "1/3  Network"
 
@@ -411,8 +410,6 @@ LOCAL_BACKUP_RETENTION_COUNT=2
 BREAKTEST_DB_ENABLED=true
 
 AI_ASSISTANT_ENABLED=$ai_assistant_enabled
-HERMES_URL=http://ai-assistant:8080
-HERMES_API_KEY=$hermes_api_key
 
 JWT_SECRET_KEY=$(random_hex 32)
 CREDENTIAL_ENCRYPTION_KEY=$(credential_key)

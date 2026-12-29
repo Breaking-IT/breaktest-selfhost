@@ -2,6 +2,31 @@
 
 Historical releases before this release history was introduced may not have notes.
 
+## 26.12.10 — 2026-12-29
+
+### Before upgrading
+
+- Finish active tests, pause synthetic monitors and run `./full_backup.sh`. Keep your original Compose project name when running `./upgrade.sh`. Upgrade remote generators to the matching release and reconnect them with synthetic monitoring enabled before resuming monitors. **26.12.9 generators lack the new virtual user checks** and cannot run monitors on the upgraded controller. The scenario editor flags incompatible generators and blocks saving until you select a compatible one.
+- **Hermes users** should pause scheduled analyses until a SuperAdmin reconnects the provider under **Platform → AI Configuration** using **Test and save**. Chat history and analysis results remain available. Hermes logins, subscription tokens and model selections do not transfer. Keep `CREDENTIAL_ENCRYPTION_KEY` unchanged.
+
+### Getting started and running tests
+
+- Start without a license and try the refreshed five-minute BenchMart demo with up to 250 virtual users. Built-in access includes three accounts, one performance test at a time, three generators per test and 1,000 concurrent virtual users across all runs. Synthetic monitoring allows two concurrent runs and six starts per script per rolling hour. Active paid licenses retain their own limits.
+- BreakTest reserves peak virtual users before launch. Use explicit numeric limits if BreakTest cannot determine a workload’s peak. If a managed run stays over its reservation or installation limit for five seconds, BreakTest requests a stop at the next check.
+- The project packer and load generators now use BreakTest CLI 0.4.0. Local container workloads use the configured generator image and network, fixing launches that failed when the latest image was unavailable.
+
+### AI and automation
+
+- Chat and automated analysis now run through the backend. SuperAdmins can search models and test a shared provider connection without a separate assistant container or setup script. Chat asks for approval before starting or stopping a test or changing a saved scenario duration.
+- Enable MCP independently of chat under **Platform → AI Configuration → MCP**. Connect using project-scoped OAuth or a personal API token to compare results, version scripts and roll back selected scenario references. OAuth defaults to read-only. Grant test execution only to trusted clients because they can start real load without another prompt. SuperAdmin OAuth starts use installation limits and bypass customer quotas and test windows.
+- Custom proxies must forward `/.well-known/oauth-*` to the backend for OAuth discovery, alongside `/api` and `/ws`.
+
+### Results and deployment
+
+- Full backups made with this release preserve the encrypted AI provider connection, the MCP origin and explicit disable settings. Restore with the original `CREDENTIAL_ENCRYPTION_KEY`.
+- BreakTest DB moves from 0.4.0 to 0.6.0 without changing existing dataset schemas. Live sampler charts, zoom, peak request trends and wide comparisons do less work. Before altering a calendar dataset, back it up and upgrade all readers and writers. Older versions require the pre-change backup after a schema alteration.
+- The login page downloads less JavaScript. Serve the production frontend through its container so it can verify sessions before serving private application assets.
+
 ## 26.12.9 — 2026-12-21
 
 ### Before upgrading

@@ -233,9 +233,6 @@ ensure_config() {
   if ! grep -q '^BREAKTEST_COMPOSE_PROJECT_NAME=' config.env; then
     set_env_value BREAKTEST_COMPOSE_PROJECT_NAME "breaktest"
   fi
-  if grep -q '^HERMES_API_KEY=CHANGE_ME$' config.env || grep -q '^HERMES_API_KEY=$' config.env || ! grep -q '^HERMES_API_KEY=' config.env; then
-    set_env_value HERMES_API_KEY "$(random_hex 32)"
-  fi
 
   if [ ! -f version.env ] && ! grep -q '^BREAKTEST_VERSION=..*' config.env; then
     echo "Error: version.env not found and BREAKTEST_VERSION is not set in config.env." >&2
@@ -258,22 +255,11 @@ ensure_config() {
   fi
 
   if bt_env_truthy AI_ASSISTANT_ENABLED "${AI_ASSISTANT_ENABLED:-false}"; then
-    if ! profile_contains "${COMPOSE_PROFILES:-}" "ai-assistant"; then
-      COMPOSE_PROFILES="$(append_profile_value "${COMPOSE_PROFILES:-}" "ai-assistant")"
-      set_env_value COMPOSE_PROFILES "$COMPOSE_PROFILES"
-    fi
-  else
-    if profile_contains "${COMPOSE_PROFILES:-}" "ai-assistant"; then
-      COMPOSE_PROFILES="$(remove_profile_value "${COMPOSE_PROFILES:-}" "ai-assistant")"
-      set_env_value COMPOSE_PROFILES "$COMPOSE_PROFILES"
-    fi
-    # Provider credentials moved into the Hermes Docker volume, and the block
-    # that used to auto-enable on their presence is gone. An upgraded install
-    # would otherwise just stop running the assistant with no explanation.
-    if grep -qE '^[[:space:]]*(ANTHROPIC_API_KEY|OPENAI_REFRESH_TOKEN|OPENAI_ACCESS_TOKEN|AI_MODEL)=..*' config.env 2>/dev/null; then
-      echo "Note: config.env still has legacy AI provider settings (ANTHROPIC_API_KEY / OPENAI_* / AI_MODEL)."
-      echo "      These are no longer read. Run ./ai-setup.sh to choose a provider and re-enable the assistant."
-    fi
+    echo "AI environment default enabled (check Platform > AI Configuration after startup)"
+  fi
+  if profile_contains "${COMPOSE_PROFILES:-}" "ai-assistant"; then
+    COMPOSE_PROFILES="$(remove_profile_value "$COMPOSE_PROFILES" "ai-assistant")"
+    set_env_value COMPOSE_PROFILES "$COMPOSE_PROFILES"
   fi
 
   bt_require_breaktest_db config.env
@@ -337,8 +323,16 @@ else
 fi
 
 
+if [ "$SHOW_LOGS" = false ]; then
+  $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}" ps
+fi
+
+if [ -z "$RESTART_SERVICE" ]; then
+  printf '\nOpen BreakTest at %s\n' "$BREAKTEST_PUBLIC_URL"
+  echo "First login only: use username admin and temporary password admin."
+  echo "Choose a new password when prompted, then select Create Demo Project and Launch Test."
+fi
+
 if [ "$SHOW_LOGS" = true ]; then
   $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}" logs -f
-else
-  $DOCKER_COMPOSE "${COMPOSE_ARGS[@]}" ps
 fi

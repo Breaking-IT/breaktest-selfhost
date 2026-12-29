@@ -418,7 +418,12 @@ bt_configure_public_runtime() {
   TRAEFIK_TLS="$generated_tls"
   TRAEFIK_CERT_RESOLVER="$generated_cert_resolver"
   TRAEFIK_FRONTEND_RULE="$generated_frontend_rule"
-  TRAEFIK_BACKEND_RULE="$generated_backend_rule"
+  # Keep the legacy rule above for matching existing generated settings.
+  if [ "$BT_PUBLIC_HOST" = "localhost" ]; then
+    TRAEFIK_BACKEND_RULE='PathPrefix(`/api`) || PathPrefix(`/.well-known/oauth-`)'
+  else
+    TRAEFIK_BACKEND_RULE="Host(\`$BT_PUBLIC_HOST\`) && (PathPrefix(\`/api\`) || PathPrefix(\`/.well-known/oauth-\`))"
+  fi
   TRAEFIK_WEBSOCKET_RULE="$generated_websocket_rule"
   [ "$preserve_entrypoints" = true ] && TRAEFIK_ENTRYPOINTS="$configured_entrypoints"
   [ "$preserve_tls" = true ] && TRAEFIK_TLS="$configured_tls"
@@ -648,14 +653,12 @@ bt_apply_image_version_overrides() {
 
   export BREAKTEST_BACKEND_VERSION="${BREAKTEST_BACKEND_VERSION:-$version}"
   export BREAKTEST_FRONTEND_VERSION="${BREAKTEST_FRONTEND_VERSION:-$version}"
-  export BREAKTEST_AI_ASSISTANT_VERSION="${BREAKTEST_AI_ASSISTANT_VERSION:-$version}"
   export BREAKTEST_LOADGENERATOR_VERSION="${BREAKTEST_LOADGENERATOR_VERSION:-$version}"
   export BREAKTEST_DB_VERSION="${BREAKTEST_DB_VERSION:-$version}"
 
   if grep -q '^BREAKTEST_VERSION=..*' "$config_file"; then
     export BREAKTEST_BACKEND_VERSION="$version"
     export BREAKTEST_FRONTEND_VERSION="$version"
-    export BREAKTEST_AI_ASSISTANT_VERSION="$version"
     export BREAKTEST_LOADGENERATOR_VERSION="$version"
     export BREAKTEST_DB_VERSION="$version"
   fi
