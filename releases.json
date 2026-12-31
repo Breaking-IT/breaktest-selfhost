@@ -2,6 +2,14 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "26.12.11",
+      "date": "2026-12-31",
+      "source_commit": "50d4af6545b4caa484501a49482890b5f648fba6",
+      "previous_version": "26.12.10",
+      "previous_source_commit": "53003a21dfa0689b1410f3bdcac894b7b129bb18",
+      "notes": "### Fixes\n\n- Live charts stay sharp as the time axis advances. The Virtual Users graph and stacked area charts no longer show a vertical seam where new samples meet earlier data.\n- Tooltips in the live dashboard, Test Summary and Test Comparison use the available space for long metric names and keep values visible near chart edges.\n- BreakTest JMeter 2026.12.31 fixes a deadlock during parallel HTTP/2 requests and corrects inactivity timeout handling. Update remote load generators to this release to use the fixes. Stock Apache JMeter is unchanged."
+    },
+    {
       "version": "26.12.10",
       "date": "2026-12-29",
       "source_commit": "53003a21dfa0689b1410f3bdcac894b7b129bb18",
