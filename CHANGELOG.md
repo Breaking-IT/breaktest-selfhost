@@ -2,6 +2,24 @@
 
 Historical releases before this release history was introduced may not have notes.
 
+## 27.1.0 — 2027-01-01
+
+### Synthetic monitoring
+
+- Editors can use **Run now** on a monitor’s detail page or ask AI Chat to start a run. Normal usage limits and alerts apply. After a successful start, an enabled monitor waits one full interval before its next scheduled run. Paused monitors stay paused.
+- AI Chat can investigate trends, errors and individual runs for the active project. Editors can review added and removed script lines. By default, chat asks separately before sharing source with the configured provider, saving a version or switching monitors and scenarios to it. **Always approve in this chat** skips these prompts and diff review for the session, including approvals for test runs.
+- **Disable browser action timings** stops recording individual Playwright action timings for a BreakTest monitor while retaining transaction timings and Web Vitals. The source project and historical results stay unchanged.
+
+### Fixes
+
+- The k6 validator now accepts static nested browser options while continuing to check virtual user limits.
+- BreakTest CLI 0.4.1 records a timed-out browser navigation as a failed request when the main document is still outstanding. It keeps the destination URL, elapsed time and available request headers. If no response arrived, the status and response body stay empty. If screenshot capture fails, the browser retries through Chromium DevTools. If both attempts fail, the error can show a labeled earlier screenshot from the same tab and iteration.
+- BreakTest DB 0.6.1 releases unused heap pages after a monitoring operation hits its memory budget, helping smaller queries and ingestion resume without a restart.
+
+### Upgrade
+
+Update remote load generators to this release for the browser fixes and before enabling **Disable browser action timings**. Monitors with that setting enabled cannot run on generators that do not report support. The database update from 0.6.0 requires no migration or configuration changes.
+
 ## 26.12.11 — 2026-12-31
 
 ### Fixes
